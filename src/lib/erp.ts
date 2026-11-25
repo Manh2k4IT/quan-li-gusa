@@ -163,10 +163,10 @@ function parseCookieHeader(raw: string | null) {
 
 async function ensureErpSessionCookie() {
   const apiUrl = cleanEnvValue(process.env.ERP_API_URL || process.env.ERP_BASE_URL) || 'https://gusaz.com';
-  const apiKey = cleanEnvValue(process.env.ERP_API_KEY || process.env.ERP_USERNAME);
-  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET || process.env.ERP_PASSWORD);
+  const loginUsername = cleanEnvValue(process.env.ERP_USERNAME);
+  const loginPassword = cleanEnvValue(process.env.ERP_PASSWORD);
 
-  if (!apiKey || !apiSecret) return false;
+  if (!loginUsername || !loginPassword) return false;
 
   if (erpSessionCookieCache.value) {
     try {
@@ -191,7 +191,7 @@ async function ensureErpSessionCookie() {
         'X-Requested-With': 'XMLHttpRequest',
         'Content-Type': 'application/x-www-form-urlencoded',
       },
-      body: new URLSearchParams({ usr: apiKey, pwd: apiSecret }).toString(),
+      body: new URLSearchParams({ usr: loginUsername, pwd: loginPassword }).toString(),
       cache: 'no-store',
       redirect: 'manual',
     });
@@ -226,8 +226,8 @@ function getErpHeaders() {
     'X-Requested-With': 'XMLHttpRequest',
   };
 
-  const apiKey = cleanEnvValue(process.env.ERP_API_KEY || process.env.ERP_USERNAME);
-  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET || process.env.ERP_PASSWORD);
+  const apiKey = cleanEnvValue(process.env.ERP_API_KEY);
+  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET);
   const apiToken = cleanEnvValue(process.env.ERP_API_TOKEN);
   const cookie = erpSessionCookieCache.value || cleanEnvValue(process.env.ERP_COOKIE || process.env.ERP_SESSION_COOKIE);
   const csrfToken = cleanEnvValue(process.env.ERP_CSRF_TOKEN || process.env.ERP_CSRF);
@@ -253,7 +253,7 @@ function getErpHeaders() {
 
 async function fetchWithErpRetry(input: RequestInfo | URL, init: RequestInit = {}) {
   const response = await fetch(input, init);
-  if ((response.status === 401 || response.status === 403) && (process.env.ERP_API_KEY || process.env.ERP_USERNAME) && (process.env.ERP_API_SECRET || process.env.ERP_PASSWORD)) {
+  if ((response.status === 401 || response.status === 403) && process.env.ERP_USERNAME && process.env.ERP_PASSWORD) {
     const refreshed = await ensureErpSessionCookie();
     if (refreshed) {
       return fetch(input, {
@@ -350,8 +350,8 @@ async function getErpSalesOrdersUncached() {
 
 export function getErpConfig() {
   const apiUrl = cleanEnvValue(process.env.ERP_API_URL || process.env.ERP_BASE_URL) || 'https://gusaz.com';
-  const apiKey = cleanEnvValue(process.env.ERP_API_KEY || process.env.ERP_USERNAME);
-  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET || process.env.ERP_PASSWORD);
+  const apiKey = cleanEnvValue(process.env.ERP_API_KEY);
+  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET);
   const apiToken = cleanEnvValue(process.env.ERP_API_TOKEN);
   const cookie = cleanEnvValue(process.env.ERP_COOKIE || process.env.ERP_SESSION_COOKIE);
   const csrfToken = cleanEnvValue(process.env.ERP_CSRF_TOKEN || process.env.ERP_CSRF);
@@ -382,14 +382,10 @@ export function getErpConfigStatus() {
 }
 
 export async function checkErpConnection() {
-  const { apiUrl, enabled, cookie, csrfToken, apiKey, apiSecret } = getErpConfig();
+  const { apiUrl, enabled } = getErpConfig();
 
   if (!enabled || !apiUrl) {
     return { connected: false, status: 'not-configured' as const };
-  }
-
-  if (apiKey && apiSecret) {
-    await ensureErpSessionCookie();
   }
 
   try {
