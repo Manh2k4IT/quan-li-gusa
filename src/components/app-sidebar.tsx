@@ -1,11 +1,13 @@
 'use client';
 
 import { useState } from 'react';
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { Icon, type IconName } from '@/components/icons';
 import { useNotifications } from '@/components/notification-bell';
 import UserAvatar from '@/components/user-avatar';
+import { setSidebarCollapsed, useSidebarCollapsed } from '@/lib/sidebar-collapse';
 
 export type SidebarUser = {
   name: string;
@@ -92,6 +94,10 @@ const MANAGEMENT_SECTIONS: NavSection[] = [
   },
 ];
 
+export function getNavSections(role: SidebarUser['role'] | undefined): NavSection[] {
+  return role === 'SALE' ? [SALE_CUSTOMER_SECTION, CASH_FLOW_SECTION, SALES_SECTION] : MANAGEMENT_SECTIONS;
+}
+
 function isPathActive(pathname: string, href: string) {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 }
@@ -101,7 +107,8 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
   const notifications = useNotifications();
   const searchParams = useSearchParams();
   const [menuOpen, setMenuOpen] = useState(false);
-  const sections = user?.role === 'SALE' ? [SALE_CUSTOMER_SECTION, CASH_FLOW_SECTION, SALES_SECTION] : MANAGEMENT_SECTIONS;
+  const collapsed = useSidebarCollapsed();
+  const sections = getNavSections(user?.role);
 
   const isChildActive = (child: NavChild) => {
     const [path, query] = child.href.split('?');
@@ -118,8 +125,8 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
         <button type="button" className="sidebar-toggle" onClick={() => setMenuOpen((open) => !open)} aria-expanded={menuOpen} aria-label={menuOpen ? 'Đóng menu' : 'Mở menu'}>
           <Icon name={menuOpen ? 'close' : 'menu'} size={20} />
         </button>
-        <Link href="/" className="brand-box" onClick={() => setMenuOpen(false)}>
-          <div className="brand-mark">G</div>
+        <Link href="/" className="brand-box" aria-label="GUSA – về trang chủ" onClick={() => setMenuOpen(false)}>
+          <Image src="/gusa-logo.png" alt="" width={38} height={38} className="brand-mark" />
           <div>
             <p className="eyebrow">Hệ thống quản trị</p>
             <h1>GUSA</h1>
@@ -147,7 +154,7 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
 
                 if (!item.children) {
                   return (
-                    <Link key={item.href} href={item.href} className={`nav-item${active ? ' active' : ''}`}>
+                    <Link key={item.href} href={item.href} className={`nav-item${active ? ' active' : ''}`} title={item.label}>
                       {link}
                     </Link>
                   );
@@ -155,7 +162,7 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
 
                 return (
                   <details key={item.href} className="nav-group" open={active || undefined}>
-                    <summary className={`nav-item nav-summary${active ? ' active' : ''}`}>{link}</summary>
+                    <summary className={`nav-item nav-summary${active ? ' active' : ''}`} title={item.label}>{link}</summary>
                     <div className="nav-submenu">
                       {item.children.map((child) => (
                         <Link key={child.href} href={child.href} className={`nav-submenu-item${isChildActive(child) ? ' active' : ''}`}>
@@ -184,6 +191,12 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
             </form>
           </div>
         ) : null}
+
+        {/* Desktop only: the same switch as the grid button in the header. */}
+        <button type="button" className="sidebar-collapse" onClick={() => setSidebarCollapsed(!collapsed)} title={collapsed ? 'Mở rộng' : 'Thu gọn'} aria-label={collapsed ? 'Mở rộng menu' : 'Thu gọn menu'}>
+          <Icon name={collapsed ? 'chevronRight' : 'chevronLeft'} size={18} />
+          <span className="nav-label">Thu gọn</span>
+        </button>
       </div>
     </aside>
   );

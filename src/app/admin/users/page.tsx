@@ -1,4 +1,5 @@
 import { revalidatePath } from 'next/cache';
+import Link from 'next/link';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { recordActivity } from '@/lib/activity';
@@ -8,7 +9,8 @@ import { prisma } from '@/lib/prisma';
 import FormSubmitButton from '@/components/form-submit-button';
 import PasswordToggle from '@/components/password-toggle';
 import AvatarPicker from '@/components/avatar-picker';
-import { Icon, type IconName } from '@/components/icons';
+import { Icon } from '@/components/icons';
+import UserCreateDialog from '@/components/user-create-dialog';
 
 const ROLE_OPTIONS = [
   { value: 'CEO', label: 'CEO' },
@@ -221,7 +223,19 @@ async function deleteUser(formData: FormData) {
   revalidatePath('/admin/users');
 }
 
-export default async function AdminUsersPage() {
+const ROLE_FILTERS = [{ value: '', label: 'Tất cả' }, ...ROLE_OPTIONS] as const;
+
+const fold = (text: string) => text.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase();
+
+function filterHref(role: string, q: string) {
+  const params = new URLSearchParams();
+  if (role) params.set('role', role);
+  if (q) params.set('q', q);
+  const query = params.toString();
+  return query ? `/admin/users?${query}` : '/admin/users';
+}
+
+export default async function AdminUsersPage({ searchParams }: { searchParams: Promise<{ q?: string; role?: string }> }) {
   const session = getSession(await cookies());
 
   if (!session) {
@@ -232,136 +246,100 @@ export default async function AdminUsersPage() {
     redirect('/');
   }
 
+  const params = await searchParams;
+  const q = (params.q ?? '').trim().slice(0, 100);
+  const roleFilter = ROLE_OPTIONS.some((option) => option.value === params.role) ? params.role ?? '' : '';
+
   const users = await getUsers();
-  const roleCounts = {
-    CEO: users.filter((user) => user.role === 'CEO').length,
-    MANAGER: users.filter((user) => user.role === 'MANAGER').length,
-    SALE: users.filter((user) => user.role === 'SALE').length,
-  };
-  const stats: { label: string; value: number; icon: IconName; tone: string }[] = [
-    { label: 'Tổng người dùng', value: users.length, icon: 'users', tone: 'indigo' },
-    { label: 'CEO', value: roleCounts.CEO, icon: 'sparkles', tone: 'violet' },
-    { label: 'Quản lý', value: roleCounts.MANAGER, icon: 'userCheck', tone: 'cyan' },
-    { label: 'Sale', value: roleCounts.SALE, icon: 'target', tone: 'emerald' },
-  ];
+  const countFor = (role: string) => (role ? users.filter((user) => user.role === role).length : users.length);
+  const needle = fold(q);
+  const visible = users.filter((user) => (!roleFilter || user.role === roleFilter) && (!needle || fold(`${user.name} ${user.email}`).includes(needle)));
 
   return (
-    <main className="users-page">
-      <header className="users-header">
+    <main className="ul-page">
+      <header className="ul-head">
         <div>
-          <p className="eyebrow">Quản trị hệ thống</p>
-          <h1>Quản lý người dùng</h1>
-          <p className="users-subtitle">Tạo tài khoản, phân quyền và phân loại nhân sự theo kho. Bạn đang đăng nhập với quyền {getRoleLabel(session.role)}.</p>
+          <h1>Người dùng</h1>
+          <p>Tạo tài khoản, phân quyền và phân loại nhân sự theo kho · Bạn đang đăng nhập với quyền {getRoleLabel(session.role)}</p>
         </div>
+        <UserCreateDialog action={createUser} roles={[...ROLE_OPTIONS]} categories={CATEGORY_OPTIONS} />
       </header>
 
-      <section className="users-stats">
-        {stats.map((stat) => (
-          <div key={stat.label} className={`users-stat users-stat-${stat.tone}`}>
-            <span className="users-stat-icon"><Icon name={stat.icon} size={20} /></span>
-            <div>
-              <small>{stat.label}</small>
-              <strong>{stat.value}</strong>
-            </div>
-          </div>
-        ))}
-      </section>
-
-      <div className="users-layout">
-        <section className="users-card users-create">
-          <div className="users-card-header">
-            <h3>Thêm người dùng</h3>
-            <p>Email đã tồn tại sẽ được cập nhật thông tin.</p>
-          </div>
-
-          <form action={createUser} className="users-form">
-            <label>
-              Họ tên
-              <input name="name" type="text" placeholder="Nguyễn Văn B" required />
-            </label>
-            <label>
-              Email
-              <input name="email" type="email" placeholder="user@gusa.io" required />
-            </label>
-            <label>
-              Mật khẩu
-              <input name="password" type="password" placeholder="Nhập mật khẩu" required />
-            </label>
-            <div className="users-form-row">
-              <label>
-                Vai trò
-                <select name="role" defaultValue="SALE">
-                  {ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
-              </label>
-              <label>
-                Phân loại
-                <select name="category" defaultValue="Chưa phân loại">
-                  {CATEGORY_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-                </select>
-              </label>
-            </div>
-            <FormSubmitButton className="primary-btn users-submit" pendingLabel="Đang tạo tài khoản...">Tạo tài khoản</FormSubmitButton>
+      <section className="ul-card">
+        <div className="ul-toolbar">
+          <nav className="ul-tabs" aria-label="Lọc theo vai trò">
+            {ROLE_FILTERS.map((option) => (
+              <Link key={option.value || 'all'} href={filterHref(option.value, q)} className={roleFilter === option.value ? 'is-active' : undefined} aria-current={roleFilter === option.value ? 'page' : undefined}>
+                {option.label} <span>{countFor(option.value)}</span>
+              </Link>
+            ))}
+          </nav>
+          <form className="ul-search" action="/admin/users" role="search">
+            {roleFilter ? <input type="hidden" name="role" value={roleFilter} /> : null}
+            <Icon name="search" size={16} />
+            <input type="search" name="q" defaultValue={q} placeholder="Tìm theo tên, email" aria-label="Tìm người dùng" autoComplete="off" />
           </form>
-        </section>
+        </div>
 
-        <section className="users-card users-list">
-          <div className="users-card-header">
-            <h3>Danh sách người dùng</h3>
-            <span className="users-count">{users.length} tài khoản</span>
-          </div>
+        {visible.length === 0 ? (
+          <div className="ul-empty">{users.length ? 'Không có người dùng nào khớp bộ lọc.' : 'Chưa có người dùng nào. Bấm "Thêm mới" để tạo tài khoản.'}</div>
+        ) : (
+          <div className="ul-grid-scroll">
+            <table className="ul-grid">
+              <thead>
+                <tr>
+                  <th className="ul-col-no">STT</th>
+                  <th>Họ và tên</th>
+                  <th>Vai trò</th>
+                  <th>Phân loại</th>
+                  <th>Mật khẩu</th>
+                  <th>Ngày tạo</th>
+                  <th className="ul-col-actions">Chức năng</th>
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((user, index) => {
+                  const isSelf = user.email.toLowerCase() === session.email.toLowerCase();
+                  // Role and category sit in their own columns but submit with the form in the last cell.
+                  const formId = `user-role-${user.id}`;
 
-          {users.length === 0 ? (
-            <div className="users-empty">Chưa có người dùng nào. Hãy tạo tài khoản mới ở form bên cạnh.</div>
-          ) : (
-            <div className="users-table-scroll">
-              <table className="users-table">
-                <thead>
-                  <tr>
-                    <th>Người dùng</th>
-                    <th>Vai trò &amp; phân loại</th>
-                    <th>Mật khẩu</th>
-                    <th>Ngày tạo</th>
-                    <th aria-label="Xóa" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {users.map((user) => {
-                    const isSelf = user.email.toLowerCase() === session.email.toLowerCase();
-
-                    return (
-                      <tr key={user.id}>
-                        <td>
-                          <div className="users-identity">
-                            <AvatarPicker userId={user.id} name={user.name} role={user.role} avatar={user.avatar} action={updateAvatar} />
-                            <div>
-                              <strong>
-                                {user.name}
-                                {isSelf ? <span className="users-self">Bạn</span> : null}
-                              </strong>
-                              <small>{user.email}</small>
-                            </div>
+                  return (
+                    <tr key={user.id}>
+                      <td className="ul-col-no">{index + 1}</td>
+                      <td>
+                        <div className="ul-identity">
+                          <AvatarPicker userId={user.id} name={user.name} role={user.role} avatar={user.avatar} action={updateAvatar} />
+                          <div>
+                            <strong>
+                              {user.name}
+                              {isSelf ? <span className="ul-self">Bạn</span> : null}
+                            </strong>
+                            <small>{user.email}</small>
                           </div>
-                        </td>
-                        <td>
-                          <form action={updateUserRole} className="users-role-form">
+                        </div>
+                      </td>
+                      <td>
+                        <select form={formId} name="role" defaultValue={user.role} aria-label={`Vai trò của ${user.name}`} className={`ul-select ul-role-${user.role.toLowerCase()}`}>
+                          {ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
+                        </select>
+                      </td>
+                      <td>
+                        <select form={formId} name="category" defaultValue={user.category || 'Chưa phân loại'} aria-label={`Phân loại của ${user.name}`} className="ul-select">
+                          {CATEGORY_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
+                        </select>
+                      </td>
+                      <td><PasswordToggle password={user.password} userName={user.name} /></td>
+                      <td className="ul-date">{user.createdAt}</td>
+                      <td className="ul-col-actions">
+                        <div className="ul-actions">
+                          <form id={formId} action={updateUserRole}>
                             <input type="hidden" name="userId" value={user.id} />
-                            <select name="role" defaultValue={user.role} aria-label={`Vai trò của ${user.name}`} className={`users-role-select users-role-${user.role.toLowerCase()}`}>
-                              {ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-                            </select>
-                            <select name="category" defaultValue={user.category || 'Chưa phân loại'} aria-label={`Phân loại của ${user.name}`}>
-                              {CATEGORY_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
-                            </select>
-                            <FormSubmitButton className="ghost-btn users-save" pendingLabel="Đang lưu...">Lưu</FormSubmitButton>
+                            <FormSubmitButton className="ul-link" pendingLabel="Đang lưu...">Lưu</FormSubmitButton>
                           </form>
-                        </td>
-                        <td><PasswordToggle password={user.password} userName={user.name} /></td>
-                        <td className="users-date">{user.createdAt}</td>
-                        <td>
                           <form action={deleteUser}>
                             <input type="hidden" name="userId" value={user.id} />
                             <FormSubmitButton
-                              className="users-delete"
+                              className="ul-icon-btn"
                               pendingLabel="…"
                               disabled={isSelf}
                               aria-label={isSelf ? 'Không thể xóa tài khoản đang đăng nhập' : `Xóa người dùng ${user.name}`}
@@ -369,16 +347,18 @@ export default async function AdminUsersPage() {
                               <Icon name="trash" size={16} />
                             </FormSubmitButton>
                           </form>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </section>
-      </div>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+
+        <footer className="ul-foot">Tổng số: <strong>{visible.length}</strong> bản ghi{visible.length !== users.length ? ` (trên ${users.length})` : ''}</footer>
+      </section>
     </main>
   );
 }

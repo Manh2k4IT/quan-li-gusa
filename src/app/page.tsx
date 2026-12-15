@@ -27,15 +27,10 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
   return (
     <main className="page-shell">
       <section className="content">
-        <header className="topbar">
-          <div>
-            <p className="eyebrow">Trung tâm điều hành</p>
-            <h2>Dashboard điều hành</h2>
-          </div>
-
-          <div className="topbar-actions">
-            <span className="status-badge">{session.name} · {getRoleLabel(session.role)}</span>
-          </div>
+        {/* A plain title row, not the sticky header card, so the dashboard cards get the full height. */}
+        <header className="db-page-head">
+          <h2>Dashboard điều hành</h2>
+          <span className="status-badge">{session.name} · {getRoleLabel(session.role)}</span>
         </header>
 
         {showFashionWarehouse ? (

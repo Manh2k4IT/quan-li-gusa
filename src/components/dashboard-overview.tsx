@@ -1,8 +1,9 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Icon, type IconName } from '@/components/icons';
-import type { ErpDashboardPayload } from '@/lib/erp';
+import type { DashboardFinance } from '@/app/api/dashboard-finance/route';
+import type { ErpDashboardPayload, ErpOutstandingSummary } from '@/lib/erp';
 
 const monthlyRevenue = [38, 46, 52, 60, 58, 74, 82, 88, 80, 94, 98, 106];
 const monthlyProfit = [18, 24, 29, 34, 31, 41, 46, 50, 48, 58, 62, 70];
@@ -13,25 +14,11 @@ const monthLabels = ['Th1', 'Th2', 'Th3', 'Th4', 'Th5', 'Th6', 'Th7', 'Th8', 'Th
 const formatVnd = (value: number) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
 
-// Visual treatment for the four top KPI tiles, in the order the ERP metrics arrive.
-const KPI_META: { icon: IconName; tone: string }[] = [
-  { icon: 'chart', tone: 'sky' },
-  { icon: 'target', tone: 'emerald' },
-  { icon: 'users', tone: 'violet' },
-  { icon: 'package', tone: 'amber' },
-];
-
 // Splits a trailing currency symbol off so it can be styled smaller; groups bare integers ("14817" → "14.817").
 function splitKpiValue(value: string) {
   const match = value.match(/^(.*?)[\s ]*(₫|đ|VND)$/);
   const amount = (match ? match[1] : value).trim();
   return { amount: /^\d+$/.test(amount) ? Number(amount).toLocaleString('vi-VN') : amount, unit: match?.[2] ?? '' };
-}
-
-function kpiTrend(change: string | undefined) {
-  const numeric = Number.parseFloat((change ?? '').replace(',', '.'));
-  if (Number.isNaN(numeric) || numeric === 0) return 'flat';
-  return numeric > 0 ? 'up' : 'down';
 }
 
 const fallbackOrderComparison = monthLabels.map((label, index) => ({
@@ -70,6 +57,8 @@ const yearOptions = [2024, 2025, 2026];
 export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPayload | null }) {
   const [year, setYear] = useState(2026);
   const [month, setMonth] = useState(8);
+  // Bumped by every "Tải lại" link to refetch the dashboard data.
+  const [reloadKey, setReloadKey] = useState(0);
   const [liveErpData, setLiveErpData] = useState<ErpDashboardPayload | null>(erpData);
   const resolvedErpData = liveErpData ?? erpData;
   const erpConnected = Boolean(resolvedErpData);
@@ -217,16 +206,6 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
 
   const currentMonth = chartData[month - 1] ?? chartData[0];
   const previousMonth = chartData[Math.max(month - 2, 0)] ?? chartData[0];
-  const chartMaxValue = Math.max(
-    ...chartData.flatMap((item) => [Math.abs(item.revenue), Math.abs(item.expenses), Math.abs(item.profit)]),
-    1,
-  );
-
-  const revenueDelta = currentMonth.revenue - previousMonth.revenue;
-  const profitDelta = currentMonth.profit - previousMonth.profit;
-  const revenueChange = previousMonth.revenue !== 0 ? (revenueDelta / previousMonth.revenue) * 100 : 0;
-  const profitChange = previousMonth.profit !== 0 ? (profitDelta / previousMonth.profit) * 100 : 0;
-  const comparisonBadge = `${profitDelta >= 0 ? '+' : ''}${profitChange.toFixed(1)}%`;
   const topMetrics = (resolvedErpData?.metrics?.length ? resolvedErpData.metrics.slice(0, 4) : [
         { label: 'Doanh thu lũy kế 2026', value: 'Chưa có dữ liệu', change: '—' },
         { label: 'Lợi nhuận lũy kế 2026', value: 'Chưa có dữ liệu', change: '—' },
@@ -254,7 +233,6 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
     return fallbackOrderProgress;
   });
   const [fashionComparison, setFashionComparison] = useState(fallbackOrderComparison);
-  const [fashionQuantity, setFashionQuantity] = useState(0);
   const [fabricProgress, setFabricProgress] = useState(fallbackFabricProgress);
   const [fabricComparison, setFabricComparison] = useState(fallbackFabricComparison);
   const [benThanhProgress, setBenThanhProgress] = useState(fallbackFabricProgress);
@@ -262,7 +240,6 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
   const [fabricComparisonLoading, setFabricComparisonLoading] = useState(true);
   const [benThanhComparisonLoading, setBenThanhComparisonLoading] = useState(true);
   const [fashionComparisonLoading, setFashionComparisonLoading] = useState(true);
-  const [fashionComparisonError, setFashionComparisonError] = useState(false);
   const [aiSuggestions, setAiSuggestions] = useState(fallbackAiSuggestions);
   const [aiInsightsLoading, setAiInsightsLoading] = useState(true);
 
@@ -274,7 +251,6 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
       setFashionComparisonLoading(true);
       setFabricComparisonLoading(true);
       setBenThanhComparisonLoading(true);
-      setFashionComparisonError(false);
 
       try {
         const [pipelineProgressRes, pipelineComparisonRes, fabricProgressRes, fabricComparisonRes, benThanhProgressRes, benThanhComparisonRes] = await Promise.all([
@@ -308,7 +284,6 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
             status: (Number(item.value) || 0) > 0 ? 'Đang xử lý' : 'Chưa có đơn',
             owner: 'ERP GUSAZ',
           })));
-          setFashionQuantity(Number(nextPipeline[0]?.totalFashionQuantity) || 0);
         }
 
         if (Array.isArray(pipelineComparison?.comparison) && pipelineComparison.comparison.length) {
@@ -331,13 +306,8 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
           setBenThanhComparison(benThanhComparison.comparison);
         }
 
-        if (!Array.isArray(pipelineComparison?.comparison) || !pipelineComparison.comparison.length) {
-          setFashionComparisonError(true);
-        }
       } catch {
-        if (!ignore) {
-          setFashionComparisonError(true);
-        }
+        // Keep the last figures when a request fails.
       } finally {
         if (!ignore) {
           setFashionComparisonLoading(false);
@@ -352,7 +322,7 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
     return () => {
       ignore = true;
     };
-  }, [month, year]);
+  }, [month, year, reloadKey]);
 
   useEffect(() => {
     let ignore = false;
@@ -376,365 +346,421 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
 
   const orderProgress = pipelineState;
 
+  // Money figures from ERP receivables/payables and Phiếu thu chi.
+  const [finance, setFinance] = useState<DashboardFinance | null>(null);
+  const [financeError, setFinanceError] = useState(false);
+  const [loadedAt, setLoadedAt] = useState<Date | null>(null);
+
+  useEffect(() => {
+    let ignore = false;
+    fetch(`/api/dashboard-finance?year=${year}`, { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(String(response.status)))))
+      .then((payload: DashboardFinance) => {
+        if (ignore) return;
+        setFinance(payload);
+        setFinanceError(false);
+      })
+      .catch(() => { if (!ignore) setFinanceError(true); })
+      .finally(() => { if (!ignore) setLoadedAt(new Date()); });
+    return () => { ignore = true; };
+  }, [year, reloadKey]);
+
+  const reload = () => setReloadKey((value) => value + 1);
+  const stamp = <CardFooter loadedAt={loadedAt} onReload={reload} />;
+
+  const totals = chartData.reduce((sum, item) => ({
+    revenue: sum.revenue + item.revenue,
+    expenses: sum.expenses + item.expenses,
+    profit: sum.profit + item.profit,
+  }), { revenue: 0, expenses: 0, profit: 0 });
+  const margin = totals.revenue ? (totals.profit / totals.revenue) * 100 : null;
+  const cash = finance?.cash;
+  const totalMoney = cash ? cash.cashOnHand + cash.bank : null;
+
+  // Running balance through the year: what is left after each month's receipts and payments.
+  const cashBalance = (cash?.monthly ?? []).reduce<number[]>((list, item) => [...list, (list.at(-1) ?? 0) + item.in - item.out], []);
+
+  const revenueGrowth = previousMonth.revenue ? ((currentMonth.revenue - previousMonth.revenue) / Math.abs(previousMonth.revenue)) * 100 : null;
+  const profitGrowth = previousMonth.profit ? ((currentMonth.profit - previousMonth.profit) / Math.abs(previousMonth.profit)) * 100 : null;
+  const overdueRate = finance?.receivables?.total ? (finance.receivables.overdue / finance.receivables.total) * 100 : null;
+
+  const monthOrders = (rows: Array<{ total: number; delta: number }>) => rows[month - 1] ?? { total: 0, delta: 0 };
+  const segments = [
+    {
+      title: 'Thời trang Quận 4',
+      tone: 'blue',
+      unit: 'đơn',
+      rows: orderProgress.map((item) => ({ label: item.name, value: item.count })),
+      month: monthOrders(fashionComparison),
+      loading: fashionComparisonLoading,
+    },
+    {
+      title: 'Kho vải Quận 4',
+      tone: 'orange',
+      unit: 'đơn',
+      rows: fabricProgress.map((item) => ({ label: item.name, value: item.count })),
+      month: monthOrders(fabricComparison),
+      loading: fabricComparisonLoading,
+    },
+    {
+      title: 'Kho vải Bến Thành',
+      tone: 'green',
+      unit: 'đơn',
+      rows: benThanhProgress.map((item) => ({ label: item.name, value: item.count })),
+      month: monthOrders(benThanhComparison),
+      loading: benThanhComparisonLoading,
+    },
+  ];
+
+  const metricValue = (index: number) => splitKpiValue(topMetrics[index]?.value ?? '—').amount;
+  const yearSelect = (
+    <select className="db-select" value={year} onChange={(event) => setYear(Number(event.target.value))} aria-label="Chọn năm">
+      {yearOptions.map((option) => <option key={option} value={option}>Năm {option}</option>)}
+    </select>
+  );
+  const monthSelect = (
+    <select className="db-select db-select-light" value={month} onChange={(event) => setMonth(Number(event.target.value))} aria-label="Chọn tháng">
+      {monthLabels.map((label, index) => <option key={label} value={index + 1}>Tháng {index + 1}</option>)}
+    </select>
+  );
+
   return (
-    <>
-      <div className="stats-row overview-stats" style={{ marginBottom: '20px' }}>
-        {topMetrics.map((metric, index) => {
-          const meta = KPI_META[index % KPI_META.length];
-          const { amount, unit } = splitKpiValue(metric.value);
-          const trend = kpiTrend(metric.change);
-          return (
-            <div key={metric.label} className={`kpi-tile tone-${meta.tone}`}>
-              <div className="kpi-tile-head">
-                <span className="kpi-tile-icon"><Icon name={meta.icon} size={18} /></span>
-                <span className="kpi-tile-label">{metric.label}</span>
-              </div>
-              <strong className="kpi-tile-value">
-                {amount}
-                {unit ? <span className="kpi-tile-unit">{unit}</span> : null}
-              </strong>
-              <span className={`kpi-tile-trend ${trend}`}>
-                {trend === 'up' ? '↑ ' : trend === 'down' ? '↓ ' : ''}{metric.change ?? '0%'}
-              </span>
-            </div>
+    <div className="db">
+      {/* Row 1: financial position and debts */}
+      <div className="db-row db-row-top">
+        <section className="db-card">
+          <CardHead title="Tình hình tài chính" unit={`Năm ${year} · Đvt: triệu đồng`} />
+          <div className="db-fin">
+            <dl className="db-fin-col">
+              <div className="db-fin-total"><dt>Tổng tiền</dt><dd>{totalMoney === null ? '—' : millions(totalMoney)}</dd></div>
+              <div className="db-fin-sub"><dt>Tiền mặt</dt><dd>{cash ? millions(cash.cashOnHand) : '—'}</dd></div>
+              <div className="db-fin-sub"><dt>Tiền gửi</dt><dd>{cash ? millions(cash.bank) : '—'}</dd></div>
+              <div><dt>Phải thu</dt><dd>{finance?.receivables ? millions(finance.receivables.total) : '—'}</dd></div>
+              <div><dt>Phải trả</dt><dd>{finance?.payables ? millions(finance.payables.total) : '—'}</dd></div>
+            </dl>
+            <dl className="db-fin-col">
+              <div><dt>Doanh thu</dt><dd>{millions(totals.revenue)}</dd></div>
+              <div><dt>Chi phí</dt><dd>{millions(totals.expenses)}</dd></div>
+              <div><dt>Lợi nhuận</dt><dd className={totals.profit < 0 ? 'is-negative' : undefined}>{millions(totals.profit)}</dd></div>
+              <div><dt>Tỷ suất lợi nhuận</dt><dd className={margin !== null && margin < 0 ? 'is-negative' : undefined}>{margin === null ? '—' : `${margin.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`}</dd></div>
+            </dl>
+          </div>
+          <p className="db-note">Tiền mặt, tiền gửi lấy theo phiếu thu chi; doanh thu, chi phí, công nợ lấy từ ERP.</p>
+          {stamp}
+        </section>
+
+        <DebtCard title="Nợ phải thu theo hạn nợ" summary={finance?.receivables ?? null} pending={!finance && !financeError} footer={stamp} />
+        <DebtCard title="Nợ phải trả theo hạn nợ" summary={finance?.payables ?? null} pending={!finance && !financeError} footer={stamp} />
+      </div>
+
+      {/* Row 2: charts */}
+      <div className="db-row db-row-half">
+        <section className="db-card">
+          <CardHead title="Doanh thu, chi phí, lợi nhuận" actions={yearSelect} />
+          <div className="db-figures">
+            <Figure value={totals.revenue} label="Doanh thu" />
+            <Figure value={totals.expenses} label="Chi phí" />
+            <Figure value={totals.profit} label="Lợi nhuận" />
+            <span className="db-unit">Đvt: triệu đồng</span>
+          </div>
+          <BarLineChart
+            bars={[{ values: chartData.map((item) => item.revenue), color: '#1fc7a2' }, { values: chartData.map((item) => item.expenses), color: '#c3c8cf' }]}
+            line={{ values: chartData.map((item) => item.profit), color: '#f39a3a' }}
+          />
+          <Legend items={[['Doanh thu', '#1fc7a2'], ['Chi phí', '#c3c8cf'], ['Lợi nhuận', '#f39a3a']]} />
+          {stamp}
+        </section>
+
+        <section className="db-card">
+          <CardHead title="Dòng tiền" actions={yearSelect} />
+          <div className="db-figures">
+            <Figure value={cash?.totalIn ?? null} label="Tổng thu" />
+            <Figure value={cash?.totalOut ?? null} label="Tổng chi" />
+            <Figure value={cash ? cash.totalIn - cash.totalOut : null} label="Tồn" />
+            <span className="db-unit">Đvt: triệu đồng</span>
+          </div>
+          {cash && cash.voucherCount ? (
+            <BarLineChart
+              stacked
+              bars={[{ values: cash.monthly.map((item) => item.in), color: '#1fc7a2' }, { values: cash.monthly.map((item) => -item.out), color: '#c3c8cf' }]}
+              line={{ values: cashBalance, color: '#f39a3a' }}
+            />
+          ) : (
+            <EmptyChart text={financeError ? 'Không tải được dữ liệu dòng tiền.' : cash ? `Chưa có phiếu thu chi nào trong năm ${year}.` : 'Đang tải dữ liệu...'} />
+          )}
+          <Legend items={[['Thu', '#1fc7a2'], ['Chi', '#c3c8cf'], ['Tồn', '#f39a3a']]} />
+          {stamp}
+        </section>
+      </div>
+
+      {/* Row 3: expenses and business health */}
+      <div className="db-row db-row-half">
+        <section className="db-card">
+          <CardHead title="Chi phí" unit={`Năm ${year} · theo phiếu chi`} />
+          <div className="db-figures"><Figure value={cash?.totalOut ?? null} label="Tổng" /></div>
+          <Donut items={cash?.expenses ?? []} emptyText={cash ? `Chưa có phiếu chi nào trong năm ${year}.` : 'Đang tải dữ liệu...'} />
+          {stamp}
+        </section>
+
+        <section className="db-card">
+          <CardHead title="Tình hình sức khỏe doanh nghiệp" unit={`Năm ${year}`} />
+          <div className="db-health">
+            <HealthGroup title="Khả năng sinh lời" open rows={[
+              ['Biên lợi nhuận', percent(margin)],
+              ['Chi phí trên doanh thu', percent(totals.revenue ? (totals.expenses / totals.revenue) * 100 : null)],
+            ]} />
+            <HealthGroup title={`Tăng trưởng tháng ${month} so với tháng trước`} open rows={[
+              ['Doanh thu', percent(revenueGrowth, true)],
+              ['Lợi nhuận', percent(profitGrowth, true)],
+            ]} />
+            <HealthGroup title="Công nợ" rows={[
+              ['Tỷ lệ nợ phải thu quá hạn', percent(overdueRate)],
+              ['Số hóa đơn bán quá hạn', finance?.receivables ? finance.receivables.overdueCount.toLocaleString('vi-VN') : '—'],
+            ]} />
+            <HealthGroup title="Dòng tiền" rows={[
+              ['Tỷ lệ thu trên chi', cash && cash.totalOut ? `${(cash.totalIn / cash.totalOut).toLocaleString('vi-VN', { maximumFractionDigits: 2 })} lần` : '—'],
+              ['Chênh lệch thu chi (triệu đồng)', cash ? millions(cash.totalIn - cash.totalOut) : '—'],
+            ]} />
+          </div>
+          {stamp}
+        </section>
+      </div>
+
+      {/* Row 4: one coloured card per warehouse */}
+      <div className="db-row db-row-third">
+        {segments.map((segment) => (
+          <section key={segment.title} className={`db-card db-segment is-${segment.tone}`}>
+            <header className="db-segment-head">
+              <h3>{segment.title}</h3>
+              {monthSelect}
+            </header>
+            <ul className="db-segment-list">
+              {segment.rows.map((row) => (
+                <li key={row.label}>
+                  <span>{row.label}</span>
+                  <strong>{row.value.toLocaleString('vi-VN')}</strong>
+                  <small>{segment.unit}</small>
+                </li>
+              ))}
+            </ul>
+            <p className="db-segment-foot">
+              {segment.loading ? 'Đang tải...' : (
+                <>Tháng {month}: <strong>{segment.month.total.toLocaleString('vi-VN')} đơn</strong>{' '}
+                  <span className={segment.month.delta >= 0 ? 'is-up' : 'is-down'}>({segment.month.delta >= 0 ? '+' : ''}{segment.month.delta.toLocaleString('vi-VN')} so với tháng trước)</span></>
+              )}
+            </p>
+          </section>
+        ))}
+      </div>
+
+      {/* Row 5: headline counts */}
+      <section className="db-card db-stats">
+        <Stat icon="users" tone="orange" value={metricValue(2)} label="Khách hàng" />
+        <Stat icon="package" tone="red" value={metricValue(3)} label="Mặt hàng" />
+        <Stat icon="clipboard" tone="green" value={segments[0].month.total.toLocaleString('vi-VN')} label={`Đơn thời trang tháng ${month}`} />
+        <Stat icon="receipt" tone="blue" value={finance?.receivables ? finance.receivables.overdueCount.toLocaleString('vi-VN') : '—'} label="Hóa đơn bán quá hạn" />
+      </section>
+
+      {/* Row 6: AI suggestions */}
+      <section className="db-card">
+        <CardHead title="Gợi ý từ AI" actions={<span className={`status-badge ${erpConnected ? 'status-connected' : 'status-disconnected'}`}>{erpConnectionLabel}</span>} />
+        {aiInsightsLoading ? (
+          <p className="db-empty">Đang tổng hợp báo cáo Sale, kế hoạch và dữ liệu ERP...</p>
+        ) : (
+          <div className="db-ai">
+            {aiSuggestions.map((item) => (
+              <article key={item.title} className="db-ai-item">
+                <span className="db-ai-badge">AI</span>
+                <div>
+                  <h4>{item.title}</h4>
+                  <p>{item.detail}</p>
+                </div>
+              </article>
+            ))}
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+// ---------- presentation helpers ----------
+
+function millions(value: number) {
+  const amount = value / 1_000_000;
+  return amount.toLocaleString('vi-VN', { maximumFractionDigits: Math.abs(amount) < 100 ? 1 : 0 });
+}
+
+function percent(value: number | null, signed = false) {
+  if (value === null || !Number.isFinite(value)) return '—';
+  return `${signed && value > 0 ? '+' : ''}${value.toLocaleString('vi-VN', { maximumFractionDigits: 1 })}%`;
+}
+
+function CardHead({ title, unit, actions }: { title: string; unit?: string; actions?: ReactNode }) {
+  return (
+    <header className="db-card-head">
+      <h3>{title}</h3>
+      <div className="db-card-actions">
+        {actions}
+        {unit ? <span className="db-unit">{unit}</span> : null}
+      </div>
+    </header>
+  );
+}
+
+function CardFooter({ loadedAt, onReload }: { loadedAt: Date | null; onReload: () => void }) {
+  return (
+    <footer className="db-card-foot">
+      Số liệu tính đến: {loadedAt ? loadedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '...'}
+      <button type="button" onClick={onReload}>Tải lại</button>
+    </footer>
+  );
+}
+
+function Figure({ value, label }: { value: number | null; label: string }) {
+  return (
+    <div className="db-figure">
+      <strong className={value !== null && value < 0 ? 'is-negative' : undefined}>{value === null ? '—' : millions(value)}<small> triệu</small></strong>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+function DebtCard({ title, summary, pending, footer }: { title: string; summary: ErpOutstandingSummary | null; pending: boolean; footer: ReactNode }) {
+  const share = summary && summary.total > 0 ? (summary.overdue / summary.total) * 100 : 0;
+  return (
+    <section className="db-card">
+      <CardHead title={title} />
+      {summary ? (
+        <>
+          <div className="db-debt-total"><strong>{millions(summary.total)}</strong> triệu đồng<span>Tổng · {summary.count.toLocaleString('vi-VN')} hóa đơn</span></div>
+          <div className="db-debt-split">
+            <div className="is-overdue"><strong>{millions(summary.overdue)} <small>triệu</small></strong><span>Quá hạn</span></div>
+            <div><strong>{millions(summary.inTerm)} <small>triệu</small></strong><span>Trong hạn</span></div>
+          </div>
+          <div className="db-debt-bar" role="img" aria-label={`Quá hạn chiếm ${share.toFixed(0)}%`}><span style={{ width: `${share}%` }} /></div>
+        </>
+      ) : (
+        <p className="db-empty">{pending ? 'Đang tải dữ liệu...' : 'Chưa lấy được dữ liệu từ ERP.'}</p>
+      )}
+      {footer}
+    </section>
+  );
+}
+
+function Legend({ items }: { items: Array<[string, string]> }) {
+  return (
+    <div className="db-legend">
+      {items.map(([label, color]) => <span key={label}><i style={{ background: color }} />{label}</span>)}
+    </div>
+  );
+}
+
+function EmptyChart({ text }: { text: string }) {
+  return <div className="db-chart-empty">{text}</div>;
+}
+
+function niceScale(min: number, max: number) {
+  if (min === max) return { lo: Math.min(0, min), hi: Math.max(1, max), step: Math.max(1, max) / 4 };
+  const raw = (max - min) / 4;
+  const magnitude = 10 ** Math.floor(Math.log10(raw));
+  const step = ([1, 2, 2.5, 5, 10].find((factor) => factor * magnitude >= raw) ?? 10) * magnitude;
+  return { lo: Math.floor(min / step) * step, hi: Math.ceil(max / step) * step, step };
+}
+
+// Monthly bars (side by side, or up/down when `stacked`) with a line on top; values in VND, labels in millions.
+function BarLineChart({ bars, line, stacked = false }: { bars: Array<{ values: number[]; color: string }>; line: { values: number[]; color: string }; stacked?: boolean }) {
+  const W = 640, H = 250, left = 52, right = 10, top = 22, bottom = 26;
+  const all = [...bars.flatMap((bar) => bar.values), ...line.values];
+  if (!all.some((value) => value !== 0)) return <EmptyChart text="Chưa có dữ liệu." />;
+  const { lo, hi, step } = niceScale(Math.min(0, ...all), Math.max(0, ...all));
+  const plotW = W - left - right, plotH = H - top - bottom;
+  const y = (value: number) => top + ((hi - value) / (hi - lo)) * plotH;
+  const band = plotW / 12;
+  const barW = stacked ? band * 0.42 : (band * 0.62) / bars.length;
+  const ticks: number[] = [];
+  for (let value = lo; value <= hi + step / 2; value += step) ticks.push(value);
+  const points = line.values.map((value, index) => [left + band * index + band / 2, y(value)] as const);
+
+  return (
+    <svg className="db-chart" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Biểu đồ theo tháng">
+      {ticks.map((tick) => (
+        <g key={tick}>
+          <line x1={left} x2={W - right} y1={y(tick)} y2={y(tick)} className={tick === 0 ? 'db-axis-zero' : 'db-grid'} />
+          <text x={left - 8} y={y(tick) + 4} textAnchor="end" className="db-tick">{millions(tick)}</text>
+        </g>
+      ))}
+      {bars.map((bar, barIndex) => bar.values.map((value, index) => {
+        const x = stacked ? left + band * index + (band - barW) / 2 : left + band * index + (band - barW * bars.length) / 2 + barW * barIndex;
+        const y0 = y(Math.max(0, value)), height = Math.abs(y(value) - y(0));
+        return <rect key={`${barIndex}-${index}`} x={x} y={y0} width={barW - (stacked ? 0 : 2)} height={Math.max(height, value ? 1 : 0)} fill={bar.color} />;
+      }))}
+      <polyline points={points.map(([px, py]) => `${px},${py}`).join(' ')} fill="none" stroke={line.color} strokeWidth={2} />
+      {points.map(([px, py], index) => (
+        <g key={index}>
+          <circle cx={px} cy={py} r={3.5} fill="#ffffff" stroke={line.color} strokeWidth={2} />
+          {line.values[index] ? <text x={px} y={py - 8} textAnchor="middle" className="db-point">{millions(line.values[index])}</text> : null}
+        </g>
+      ))}
+      {Array.from({ length: 12 }, (_, index) => (
+        <text key={index} x={left + band * index + band / 2} y={H - 6} textAnchor="middle" className="db-tick">{index + 1}</text>
+      ))}
+    </svg>
+  );
+}
+
+const DONUT_COLORS = ['#e9496b', '#2f86de', '#8b6fd1', '#27b5e0', '#13917f', '#f5b82e'];
+
+function Donut({ items, emptyText }: { items: Array<{ label: string; amount: number }>; emptyText: string }) {
+  const total = items.reduce((sum, item) => sum + item.amount, 0);
+  if (!total) return <EmptyChart text={emptyText} />;
+  const radius = 58, circumference = 2 * Math.PI * radius;
+  // Where each slice starts along the ring.
+  const starts = items.reduce<number[]>((list, item, index) => [...list, index ? list[index - 1] + (items[index - 1].amount / total) * circumference : 0], []);
+  return (
+    <div className="db-donut">
+      <svg viewBox="0 0 160 160" role="img" aria-label="Cơ cấu chi phí">
+        {items.map((item, index) => {
+          const length = (item.amount / total) * circumference;
+          const circle = (
+            <circle key={item.label} cx={80} cy={80} r={radius} fill="none" stroke={DONUT_COLORS[index % DONUT_COLORS.length]} strokeWidth={30}
+              strokeDasharray={`${length} ${circumference - length}`} strokeDashoffset={-starts[index]} transform="rotate(-90 80 80)" />
           );
+          return circle;
         })}
+      </svg>
+      <ul>
+        {items.map((item, index) => (
+          <li key={item.label}>
+            <i style={{ background: DONUT_COLORS[index % DONUT_COLORS.length] }} />
+            <span>{item.label}</span>
+            <strong>{millions(item.amount)}</strong>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function HealthGroup({ title, rows, open = false }: { title: string; rows: Array<[string, string]>; open?: boolean }) {
+  return (
+    <details className="db-health-group" open={open}>
+      <summary>{title}</summary>
+      <dl>
+        {rows.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}
+      </dl>
+    </details>
+  );
+}
+
+function Stat({ icon, tone, value, label }: { icon: IconName; tone: string; value: string; label: string }) {
+  return (
+    <div className="db-stat">
+      <span className={`db-stat-icon is-${tone}`}><Icon name={icon} size={22} /></span>
+      <div>
+        <strong>{value}</strong>
+        <span>{label}</span>
       </div>
-
-      <div className="monthly-dashboard-grid">
-        <div className="panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Tổng quan</p>
-              <h3>Hiệu suất theo tháng</h3>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className={`status-badge ${erpConnected ? 'status-connected' : 'status-disconnected'}`}>{erpConnectionLabel}</span>
-              <span className={`badge ${profitChange >= 0 ? 'success' : 'neutral'}`}>
-                {comparisonBadge}
-              </span>
-            </div>
-          </div>
-
-          <div className="comparison-toolbar">
-            <label>
-              Tháng
-              <select value={month} onChange={(event) => setMonth(Number(event.target.value))}>
-                {monthLabels.map((label, index) => (
-                  <option key={label} value={index + 1}>{label}</option>
-                ))}
-              </select>
-            </label>
-
-            <label>
-              Năm
-              <select value={year} onChange={(event) => setYear(Number(event.target.value))}>
-                {yearOptions.map((option) => (
-                  <option key={option} value={option}>{option}</option>
-                ))}
-              </select>
-            </label>
-          </div>
-
-          <div className="chart-legend" aria-label="legend">
-            <span><i className="legend-dot revenue" /> Doanh thu</span>
-            <span><i className="legend-dot expenses" /> Chi phí</span>
-            <span><i className="legend-dot profit" /> Lợi nhuận</span>
-          </div>
-
-          <div className="comparison-summary" style={{ marginTop: '10px', marginBottom: '14px' }}>
-            <div>
-              <span>Doanh thu</span>
-              <strong>{formatVnd(currentMonth.revenue)}</strong>
-            </div>
-            <div>
-              <span>Lợi nhuận</span>
-              <strong>{formatVnd(currentMonth.profit)}</strong>
-            </div>
-            <div>
-              <span>Chi phí</span>
-              <strong className="negative">{formatVnd(currentMonth.expenses)}</strong>
-            </div>
-            <div>
-              <span>So với tháng trước</span>
-              <strong className={revenueDelta >= 0 ? 'positive' : 'negative'}>
-                {revenueDelta >= 0 ? '+' : '-'}{formatVnd(Math.abs(revenueDelta))}
-              </strong>
-            </div>
-            <div>
-              <span>Tỷ lệ thay đổi</span>
-              <strong className={profitChange >= 0 ? 'positive' : 'negative'}>
-                {profitChange >= 0 ? '+' : '-'}{Math.abs(profitChange).toFixed(1)}%
-              </strong>
-            </div>
-          </div>
-
-          <div className="monthly-bars">
-            {chartData.map((item) => (
-              <div key={item.label} className="monthly-column">
-                <div className="monthly-bar-pair">
-                  <span
-                    className="monthly-bar revenue"
-                    style={{ height: `${Math.max(item.revenue > 0 ? 8 : 3, (Math.abs(item.revenue) / chartMaxValue) * 100)}%` }}
-                    title={`${item.label}: ${formatVnd(item.revenue)}`}
-                  />
-                  <span
-                    className="monthly-bar expenses"
-                    style={{ height: `${Math.max(item.expenses > 0 ? 8 : 3, (Math.abs(item.expenses) / chartMaxValue) * 100)}%` }}
-                    title={`${item.label}: ${formatVnd(item.expenses)} chi phí`}
-                  />
-                  <span
-                    className="monthly-bar profit"
-                    style={{ height: `${Math.max(item.profit > 0 ? 8 : 3, (Math.abs(item.profit) / chartMaxValue) * 100)}%` }}
-                    title={`${item.label}: ${formatVnd(item.profit)} lợi nhuận`}
-                  />
-                </div>
-                <span className="monthly-label">{item.label}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="monthly-table">
-            {chartData.map((item) => (
-              <div key={item.label} className="monthly-row">
-                <strong>{item.label}</strong>
-                <span>{formatVnd(item.revenue)}</span>
-                <span className={item.profit >= 0 ? 'positive' : 'negative'}>{formatVnd(item.profit)}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel ai-panel" style={{ padding: '18px 18px 16px', minHeight: '420px', display: 'flex', flexDirection: 'column' }}>
-          <div className="panel-header" style={{ marginBottom: '12px' }}>
-            <div>
-              <p className="eyebrow" style={{ letterSpacing: '0.12em', fontSize: '0.68rem' }}>Gợi ý từ AI</p>
-              <h3 style={{ marginTop: '4px', fontSize: '1.05rem', fontWeight: 700 }}>Gợi ý từ AI</h3>
-            </div>
-            <span className="badge success" style={{ fontSize: '0.68rem', padding: '5px 10px' }}>{aiInsightsLoading ? 'Đang tải' : 'Trực tiếp'}</span>
-          </div>
-
-          <div className="ai-shell" style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
-            {aiInsightsLoading ? (
-              <div className="ai-loading-state">Đang tổng hợp báo cáo Sale, kế hoạch và dữ liệu ERP...</div>
-            ) : aiSuggestions.map((item, index) => (
-              <div key={item.title} className="ai-suggestion" style={{
-                border: '1px solid rgba(148,163,184,0.15)',
-                background: index === 0 ? 'rgba(96,165,250,0.08)' : index === 1 ? 'rgba(245,158,11,0.06)' : 'rgba(34,197,94,0.07)',
-                borderRadius: '12px',
-                padding: '12px 12px 10px',
-                display: 'flex',
-                gap: '10px',
-                alignItems: 'flex-start',
-                minHeight: '86px'
-              }}>
-                <span className="ai-pill" style={{
-                  width: '28px',
-                  height: '28px',
-                  borderRadius: '8px',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  background: 'rgba(255,255,255,0.04)',
-                  color: '#f5d88a',
-                  fontWeight: 700,
-                  fontSize: '0.7rem',
-                  border: '1px solid rgba(255,255,255,0.06)'
-                }}>AI</span>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, color: '#f3f6fd', marginBottom: '6px', fontSize: '0.94rem' }}>{item.title}</div>
-                  <div style={{ color: '#b9c9dd', lineHeight: 1.55, fontSize: '0.9rem' }}>{item.detail}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-      </div>
-
-      <div className="monthly-dashboard-grid operations-dashboard-grid" style={{ marginTop: '20px' }}>
-        <div className="panel operations-panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Vận hành</p>
-              <h3>Kho thời trang Quận 4</h3>
-              <small className="panel-note">Thời trang · {fashionQuantity.toLocaleString('vi-VN')} cái trong tháng</small>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className={`status-badge ${erpConnected ? 'status-connected' : 'status-disconnected'}`}>{erpConnectionLabel}</span>
-              <span className="badge success">Trực tiếp</span>
-            </div>
-          </div>
-
-          <div className="timeline-selector">
-            <label>
-              Chọn thời gian
-              <input type="month" value={`${year}-${String(month).padStart(2, '0')}`} onChange={(event) => {
-                const [nextYear, nextMonth] = event.target.value.split('-');
-                setYear(Number(nextYear));
-                setMonth(Number(nextMonth));
-              }} />
-            </label>
-          </div>
-
-          <div className="operation-list">
-            {orderProgress.map((item) => (
-              <div key={item.name} className="operation-card">
-                <div className="operation-row">
-                  <div>
-                    <h4>{item.name}</h4>
-                  </div>
-                  <span className="status-badge">{item.count} đơn · {(item.quantity ?? 0).toLocaleString('vi-VN')} cái</span>
-                </div>
-
-                <div className="progress-track">
-                  <span style={{ width: `${item.progress}%` }} />
-                </div>
-
-              </div>
-            ))}
-          </div>
-
-        </div>
-
-        <div className="panel" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">So sánh</p>
-              <h3>So sánh thời trang bán thành công</h3>
-            </div>
-          </div>
-
-          {fashionComparisonLoading ? (
-            <p className="comparison-loading">Đang tải dữ liệu ERP...</p>
-          ) : fashionComparisonError ? (
-            <p className="comparison-loading comparison-error">ERP chưa phản hồi, dữ liệu cũ được giữ lại.</p>
-          ) : (
-            <div className="monthly-orders-table" style={{ flex: 1, minHeight: 0 }}>
-              {fashionComparison.map((item) => (
-                <div key={item.label} className="monthly-order-row fashion-monthly-order-row">
-                  <strong>{item.label}</strong>
-                  <span>{item.total} đơn</span>
-                  <span>{(item.quantity ?? 0).toLocaleString('vi-VN')} cái</span>
-                  <small className={item.delta >= 0 ? 'positive' : 'negative'}>
-                    {item.delta >= 0 ? '+' : ''}{item.delta} đơn
-                  </small>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="monthly-dashboard-grid operations-dashboard-grid fabric-dashboard-grid" style={{ marginTop: '20px' }}>
-        <div className="panel operations-panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Vận hành kho vải</p>
-              <h3>Kho vải Quận 4</h3>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className={`status-badge ${erpConnected ? 'status-connected' : 'status-disconnected'}`}>{erpConnectionLabel}</span>
-              <span className="badge success">Trực tiếp</span>
-            </div>
-          </div>
-
-          <div className="operation-list fabric-progress-list">
-            {fabricProgress.map((item) => (
-              <div key={item.name} className="operation-card">
-                <div className="operation-row">
-                  <h4>{item.name}</h4>
-                  <span className="status-badge">{item.count} đơn vải</span>
-                </div>
-                <div className="progress-track">
-                  <span style={{ width: `${item.progress}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">So sánh kho vải</p>
-              <h3>So sánh vải bán thành công</h3>
-            </div>
-          </div>
-
-          {fabricComparisonLoading ? (
-            <p className="comparison-loading">Đang tải dữ liệu ERP...</p>
-          ) : (
-            <div className="monthly-orders-table fabric-monthly-orders-table" style={{ flex: 1, minHeight: 0 }}>
-              {fabricComparison.map((item) => (
-                <div key={item.label} className="monthly-order-row">
-                  <strong>{item.label}</strong>
-                  <span>{item.total} đơn vải</span>
-                  <span>{item.meters.toLocaleString('vi-VN')} mét</span>
-                  <small className={item.delta >= 0 ? 'positive' : 'negative'}>
-                    {item.delta >= 0 ? '+' : ''}{item.delta} đơn
-                  </small>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-
-      <div className="monthly-dashboard-grid operations-dashboard-grid fabric-dashboard-grid" style={{ marginTop: '20px' }}>
-        <div className="panel operations-panel">
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">Vận hành kho vải</p>
-              <h3>Kho vải Bến Thành</h3>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <span className={`status-badge ${erpConnected ? 'status-connected' : 'status-disconnected'}`}>{erpConnectionLabel}</span>
-              <span className="badge success">Trực tiếp</span>
-            </div>
-          </div>
-
-          <div className="operation-list fabric-progress-list">
-            {benThanhProgress.map((item) => (
-              <div key={item.name} className="operation-card">
-                <div className="operation-row">
-                  <h4>{item.name}</h4>
-                  <span className="status-badge">{item.count} đơn vải</span>
-                </div>
-                <div className="progress-track">
-                  <span style={{ width: `${item.progress}%` }} />
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="panel" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-          <div className="panel-header">
-            <div>
-              <p className="eyebrow">So sánh kho vải</p>
-              <h3>So sánh vải Bến Thành bán thành công</h3>
-            </div>
-          </div>
-
-          {benThanhComparisonLoading ? (
-            <p className="comparison-loading">Đang tải dữ liệu ERP...</p>
-          ) : (
-            <div className="monthly-orders-table fabric-monthly-orders-table" style={{ flex: 1, minHeight: 0 }}>
-              {benThanhComparison.map((item) => (
-                <div key={item.label} className="monthly-order-row">
-                  <strong>{item.label}</strong>
-                  <span>{item.total} đơn vải</span>
-                  <span>{item.meters.toLocaleString('vi-VN')} mét</span>
-                  <small className={item.delta >= 0 ? 'positive' : 'negative'}>
-                    {item.delta >= 0 ? '+' : ''}{item.delta} đơn
-                  </small>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
-    </>
+    </div>
   );
 }

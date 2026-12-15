@@ -1795,3 +1795,60 @@ export function getErpProductAnalysis(...args: Parameters<typeof getErpProductAn
 export function getErpDashboardData(...args: Parameters<typeof getErpDashboardDataUncached>): ReturnType<typeof getErpDashboardDataUncached> {
   return cachedErpRead(`getErpDashboardData:${JSON.stringify(args)}`, () => getErpDashboardDataUncached(...args)) as ReturnType<typeof getErpDashboardDataUncached>;
 }
+
+
+export type ErpOutstandingSummary = {
+  total: number;
+  overdue: number;
+  inTerm: number;
+  count: number;
+  overdueCount: number;
+};
+
+// Unpaid balance of submitted Sales or Purchase Invoices, split by due date (Vietnam time).
+// Null when ERP is off or refuses the doctype, so the dashboard can say the data is missing.
+async function getErpOutstandingInvoicesUncached(doctype: 'Sales Invoice' | 'Purchase Invoice'): Promise<ErpOutstandingSummary | null> {
+  const { enabled } = getErpConfig();
+  if (!enabled) return null;
+
+  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
+  const fields = ['name', 'outstanding_amount', 'due_date'];
+  const filters = [['docstatus', '=', 1], ['outstanding_amount', '>', 0]];
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+
+  await ensureErpSessionCookie();
+
+  const summary: ErpOutstandingSummary = { total: 0, overdue: 0, inTerm: 0, count: 0, overdueCount: 0 };
+  const pageSize = 5000;
+
+  for (let offset = 0; offset < 50000; offset += pageSize) {
+    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/${encodeURIComponent(doctype)}?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify(filters))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
+      headers: getErpHeaders(),
+      cache: 'no-store',
+    });
+    if (!response.ok) return null;
+
+    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
+    const page = Array.isArray(payload.data) ? payload.data : [];
+    for (const invoice of page) {
+      const amount = toNumber(invoice.outstanding_amount);
+      if (amount <= 0) continue;
+      const due = String(invoice.due_date ?? '');
+      summary.total += amount;
+      summary.count += 1;
+      if (due && due < today) {
+        summary.overdue += amount;
+        summary.overdueCount += 1;
+      } else {
+        summary.inTerm += amount;
+      }
+    }
+    if (page.length < pageSize) break;
+  }
+
+  return summary;
+}
+
+export function getErpOutstandingInvoices(...args: Parameters<typeof getErpOutstandingInvoicesUncached>): ReturnType<typeof getErpOutstandingInvoicesUncached> {
+  return cachedErpRead(`getErpOutstandingInvoices:${JSON.stringify(args)}`, () => getErpOutstandingInvoicesUncached(...args)) as ReturnType<typeof getErpOutstandingInvoicesUncached>;
+}

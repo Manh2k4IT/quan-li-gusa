@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from 'react';
+import Image from 'next/image';
 import { useRouter } from 'next/navigation';
 
 const REMEMBERED_EMAIL_KEY = 'gusa_remembered_email';
@@ -50,7 +51,7 @@ export default function LoginPage() {
     <main className="auth-shell">
       <div className="auth-card">
         <div className="brand-box auth-brand">
-          <div className="brand-mark">G</div>
+          <Image src="/gusa-logo.png" alt="GUSA" width={48} height={48} className="brand-mark" priority />
           <div>
             <p className="eyebrow">Hệ thống quản trị</p>
             <h1>GUSA</h1>

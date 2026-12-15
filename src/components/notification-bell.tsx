@@ -122,7 +122,8 @@ function timeAgo(iso: string) {
   return days < 30 ? `${days} ngày trước` : new Date(iso).toLocaleDateString('vi-VN');
 }
 
-export default function NotificationBell() {
+// `inline` places the bell inside the desktop header instead of floating it in the corner.
+export default function NotificationBell({ inline = false }: { inline?: boolean }) {
   const notifications = useNotifications();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -145,7 +146,7 @@ export default function NotificationBell() {
   const unread = items.filter(isUnread).length;
 
   return (
-    <div className="app-bell" ref={rootRef}>
+    <div className={`app-bell${inline ? ' app-bell-inline' : ''}`} ref={rootRef}>
       <button
         type="button"
         className={`app-bell-button${open ? ' active' : ''}`}

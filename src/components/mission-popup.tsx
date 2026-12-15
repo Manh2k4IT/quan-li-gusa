@@ -1,15 +1,18 @@
 'use client';
 
+import Image from 'next/image';
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Icon, type IconName } from '@/components/icons';
 
 // Shown once per browser session (i.e. each time the app is opened or after logging in).
 const SESSION_KEY = 'gusa_mission_seen';
+// Dispatched on window (by the header's help button) to show the popup again.
+export const OPEN_MISSION_EVENT = 'gusa:open-mission';
 
-const CORE_VALUES: { title: string; description: string; icon: IconName }[] = [
-  { title: 'Dụng tâm', description: 'Tận tâm trong từng sản phẩm và từng khách hàng.', icon: 'heart' },
-  { title: 'Cộng sinh', description: 'Cùng phát triển với đối tác và cộng đồng.', icon: 'users' },
-  { title: 'Học hỏi phát triển', description: 'Không ngừng học hỏi để tiến xa hơn mỗi ngày.', icon: 'bookUp' },
+const CORE_VALUES: { title: string; icon: IconName; tone: 'red' | 'green' | 'blue' }[] = [
+  { title: 'Dụng tâm', icon: 'handHeart', tone: 'red' },
+  { title: 'Cộng sinh', icon: 'users', tone: 'green' },
+  { title: 'Học hỏi phát triển', icon: 'bookUp', tone: 'blue' },
 ];
 
 const subscribe = () => () => {};
@@ -30,26 +33,23 @@ function rememberSeen() {
   }
 }
 
-function Leaf({ flip = false }: { flip?: boolean }) {
-  return (
-    <svg className="mission-leaf" width="54" height="24" viewBox="0 0 54 24" fill="none" aria-hidden="true" style={flip ? { transform: 'scaleX(-1)' } : undefined}>
-      <path d="M2 12h50" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-      <path d="M14 12c2-6 8-8 12-7-2 5-7 8-12 7z" fill="currentColor" opacity="0.85" />
-      <path d="M26 12c2 6 8 8 12 7-2-5-7-8-12-7z" fill="currentColor" opacity="0.6" />
-      <path d="M38 12c2-5 7-7 10-6-2 4-6 7-10 6z" fill="currentColor" opacity="0.45" />
-    </svg>
-  );
-}
-
 export default function MissionPopup() {
   const seen = useSyncExternalStore(subscribe, hasSeenThisSession, () => true);
   const [dismissed, setDismissed] = useState(false);
-  const open = !seen && !dismissed;
+  const [reopened, setReopened] = useState(false);
+  const open = reopened || (!seen && !dismissed);
 
   const close = () => {
     rememberSeen();
     setDismissed(true);
+    setReopened(false);
   };
+
+  useEffect(() => {
+    const reopen = () => setReopened(true);
+    window.addEventListener(OPEN_MISSION_EVENT, reopen);
+    return () => window.removeEventListener(OPEN_MISSION_EVENT, reopen);
+  }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -57,6 +57,7 @@ export default function MissionPopup() {
       if (event.key !== 'Escape') return;
       rememberSeen();
       setDismissed(true);
+      setReopened(false);
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
@@ -66,43 +67,53 @@ export default function MissionPopup() {
 
   return (
     <div className="mission-overlay" onClick={close}>
-      <div className="mission-modal" role="dialog" aria-modal="true" aria-labelledby="mission-title" onClick={(event) => event.stopPropagation()}>
-        <button type="button" className="mission-close" onClick={close} aria-label="Đóng">×</button>
+      <div className="mv-modal" role="dialog" aria-modal="true" aria-label="Sứ mệnh, tầm nhìn và giá trị cốt lõi của GUSA" onClick={(event) => event.stopPropagation()}>
+        <svg className="mv-wave mv-wave-top" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M150 0h250v70c-60-40-130 30-250-70z" />
+          <path d="M230 0h170v40c-50-25-100 10-170-40z" />
+        </svg>
+        <svg className="mv-wave mv-wave-bottom" viewBox="0 0 400 120" preserveAspectRatio="none" aria-hidden="true">
+          <path d="M0 50c90-40 200 30 400-10v80H0z" />
+          <path d="M0 80c110-30 220 20 400-15v55H0z" />
+        </svg>
 
-        <header className="mission-brand">
-          <Leaf />
-          <h2 id="mission-title">GUSA</h2>
-          <Leaf flip />
+        <button type="button" className="mv-close" onClick={close} aria-label="Đóng">×</button>
+
+        <header className="mv-head">
+          <Image src="/gusa-logo.png" alt="GUSA" width={64} height={64} className="mv-logo" priority />
+          <span className="mv-dots" aria-hidden="true">{Array.from({ length: 9 }, (_, i) => <i key={i} />)}</span>
         </header>
-        <p className="mission-tagline">Thời trang linen bền vững</p>
 
-        <div className="mission-grid">
-          <section className="mission-card">
-            <span className="mission-card-icon"><Icon name="target" size={20} /></span>
-            <h3>Sứ mệnh</h3>
+        <section className="mv-card mv-red">
+          <span className="mv-icon"><Icon name="target" size={40} /></span>
+          <div>
+            <h3 className="mv-pill">Sứ mệnh</h3>
             <p>Đồng hành cùng cộng đồng thời trang bền vững, mang đến sản phẩm linen chất lượng và kiến tạo cơ hội kinh doanh đáng tự hào.</p>
-          </section>
-          <section className="mission-card">
-            <span className="mission-card-icon"><Icon name="sparkles" size={20} /></span>
-            <h3>Tầm nhìn</h3>
-            <p>Đến năm 2035, trở thành nền tảng kết nối và phát triển hệ sinh thái thời trang bền vững hàng đầu Việt Nam.</p>
-          </section>
-        </div>
+          </div>
+        </section>
 
-        <section className="mission-values">
-          <h3>Giá trị cốt lõi</h3>
-          <div className="mission-values-grid">
+        <section className="mv-card mv-blue">
+          <span className="mv-icon"><Icon name="binoculars" size={40} /></span>
+          <div>
+            <h3 className="mv-pill">Tầm nhìn</h3>
+            <p>Đến năm 2035, trở thành nền tảng kết nối và phát triển hệ sinh thái thời trang bền vững hàng đầu Việt Nam.</p>
+          </div>
+        </section>
+
+        <section className="mv-values">
+          <h3 className="mv-pill mv-pill-lg"><Icon name="gem" size={22} /> Giá trị cốt lõi</h3>
+          <div className="mv-values-grid">
             {CORE_VALUES.map((value) => (
-              <div key={value.title} className="mission-value">
-                <span className="mission-value-icon"><Icon name={value.icon} size={26} /></span>
+              <div key={value.title} className={`mv-value mv-${value.tone}`}>
+                <Icon name={value.icon} size={44} />
                 <strong>{value.title}</strong>
-                <small>{value.description}</small>
+                <i aria-hidden="true" />
               </div>
             ))}
           </div>
         </section>
 
-        <button type="button" className="primary-btn mission-start" onClick={close}>Bắt đầu làm việc</button>
+        <button type="button" className="mv-start" onClick={close}>Bắt đầu làm việc</button>
       </div>
     </div>
   );

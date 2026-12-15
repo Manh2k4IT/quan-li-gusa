@@ -2,6 +2,7 @@
 
 import { Suspense } from 'react';
 import { usePathname } from 'next/navigation';
+import AppHeader from '@/components/app-header';
 import AppSidebar, { type SidebarUser } from '@/components/app-sidebar';
 import GreetingTicker from '@/components/greeting-ticker';
 import MissionPopup from '@/components/mission-popup';
@@ -15,7 +16,8 @@ export default function AppShell({ user, children }: { user: SidebarUser | null;
   }
 
   const shell = (
-    <div className="app-shell">
+    <div className={`app-shell${user ? ' has-header' : ''}`}>
+      {user ? <AppHeader user={user} /> : null}
       <Suspense fallback={<aside className="sidebar" />}>
         <AppSidebar user={user} />
       </Suspense>
