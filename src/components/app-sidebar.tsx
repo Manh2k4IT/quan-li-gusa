@@ -43,6 +43,15 @@ const SALE_CUSTOMER_SECTION: NavSection = {
   ],
 };
 
+const CASH_FLOW_SECTION: NavSection = {
+  title: 'Dòng tiền',
+  items: [
+    { href: '/cash-flow', label: 'Phiếu thu chi', icon: 'receipt' },
+    { href: '/cash-flow-report', label: 'Báo cáo thu/chi', icon: 'barChart' },
+    { href: '/cash-flow-daily', label: 'Thống kê tiền theo ngày', icon: 'calendar' },
+  ],
+};
+
 const MANAGEMENT_SECTIONS: NavSection[] = [
   {
     title: 'Tổng quan',
@@ -66,6 +75,7 @@ const MANAGEMENT_SECTIONS: NavSection[] = [
       { href: '/customer-history', label: 'Lịch sử chăm khách', icon: 'clock' },
     ],
   },
+  CASH_FLOW_SECTION,
   {
     title: 'Báo cáo',
     items: [
@@ -91,7 +101,7 @@ export default function AppSidebar({ user }: { user: SidebarUser | null }) {
   const notifications = useNotifications();
   const searchParams = useSearchParams();
   const [menuOpen, setMenuOpen] = useState(false);
-  const sections = user?.role === 'SALE' ? [SALE_CUSTOMER_SECTION, SALES_SECTION] : MANAGEMENT_SECTIONS;
+  const sections = user?.role === 'SALE' ? [SALE_CUSTOMER_SECTION, CASH_FLOW_SECTION, SALES_SECTION] : MANAGEMENT_SECTIONS;
 
   const isChildActive = (child: NavChild) => {
     const [path, query] = child.href.split('?');

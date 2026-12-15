@@ -179,6 +179,31 @@ model ZaloOrderNotice {
   createdAt   DateTime @default(now())
 }
 
+// Phiếu thu chi (Dòng tiền). Codes run per month: PT-2612-001 for receipts, PC-2612-001 for payments.
+// The creator is copied, not related, so vouchers survive deleting the user.
+model CashVoucher {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  // "thu" (money in) or "chi" (money out).
+  kind               String
+  customerName       String
+  address            String
+  phone              String
+  orderCode          String
+  amount             Float
+  paymentMethod      String
+  description        String
+  sourceAccount      String   @default("")
+  targetAccount      String   @default("")
+  companyBankAccount String
+  createdById        String
+  createdBy          String   @default("")
+  createdAt          DateTime @default(now())
+
+  @@index([createdAt])
+  @@index([createdById])
+}
+
 enum Role {
   CEO
   MANAGER

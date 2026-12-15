@@ -22,6 +22,8 @@ const ICON_PATHS = {
   close: ['M18 6 6 18', 'M6 6l12 12'],
   send: ['M22 2 11 13', 'M22 2l-7 20-4-9-9-4z'],
   plus: ['M12 5v14', 'M5 12h14'],
+  receipt: ['M5 3h14v18l-2.33-1.5L14.33 21 12 19.5 9.67 21l-2.34-1.5L5 21z', 'M9 8h6', 'M9 12h6', 'M9 16h4'],
+  barChart: ['M4 20h16', 'M7 16v-4', 'M11 16V8', 'M15 16v-6', 'M19 16V5'],
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

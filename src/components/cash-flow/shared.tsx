@@ -1,0 +1,129 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+export type CashVoucher = {
+  id: string;
+  code: string;
+  kind: 'thu' | 'chi';
+  customerName: string;
+  address: string;
+  phone: string;
+  orderCode: string;
+  amount: number;
+  paymentMethod: string;
+  description: string;
+  sourceAccount: string;
+  targetAccount: string;
+  companyBankAccount: string;
+  createdBy: string;
+  createdAt: string;
+};
+
+export type ApiAccount = { group?: string; icon?: string; code: string; name: string; note?: string; unit?: string; value: string };
+
+export type CashVoucherPayload = {
+  vouchers: CashVoucher[];
+  canDelete: boolean;
+  paymentMethods: string[];
+  sourceAccounts: ApiAccount[];
+  receiptSourceAccounts: ApiAccount[];
+  targetAccounts: string[];
+  paymentTargetAccounts: ApiAccount[];
+  companyBankAccounts: ApiAccount[];
+};
+
+export const formatMoney = (value: number) => Number(value || 0).toLocaleString('vi-VN');
+export const formatDay = (value: string) => new Date(value).toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+// YYYY-MM-DD in the browser's local time, comparable as a string.
+export const dayKey = (date: Date) => date.toLocaleDateString('en-CA');
+
+export function useCashVouchers() {
+  const [data, setData] = useState<CashVoucherPayload | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/cash-vouchers', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : Promise.reject(new Error('load'))))
+      .then((payload: CashVoucherPayload) => {
+        if (!cancelled) setData(payload);
+      })
+      .catch(() => {
+        if (!cancelled) setError('Không tải được dữ liệu. Vui lòng tải lại trang.');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return { data, setData, error };
+}
+
+export type DateRange = { from: string; to: string; preset: string };
+
+const PRESETS = [
+  { key: 'today', label: 'Hôm nay' },
+  { key: '7', label: '7 ngày' },
+  { key: '30', label: '30 ngày' },
+  { key: 'month', label: 'Tháng này' },
+];
+
+export function rangeOf(preset: string): DateRange {
+  const today = new Date();
+  if (preset === 'today') return { from: dayKey(today), to: dayKey(today), preset };
+  if (preset === 'month') return { from: dayKey(new Date(today.getFullYear(), today.getMonth(), 1)), to: dayKey(today), preset };
+  const from = new Date();
+  from.setDate(from.getDate() - (Number(preset) - 1));
+  return { from: dayKey(from), to: dayKey(today), preset };
+}
+
+export const inRange = (range: DateRange, createdAt: string) => {
+  const day = dayKey(new Date(createdAt));
+  return (!range.from || day >= range.from) && (!range.to || day <= range.to);
+};
+
+function CalendarGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M8 3v4M16 3v4M3 10h18" /></svg>
+  );
+}
+
+export function DateRangeFilter({ range, onChange, count }: { range: DateRange; onChange: (range: DateRange) => void; count: number }) {
+  // Picking a date by hand clears the preset; the start never goes past the end.
+  const setDay = (field: 'from' | 'to', value: string) => {
+    const next = { ...range, [field]: value, preset: '' };
+    if (next.from && next.to && next.from > next.to) next[field === 'from' ? 'to' : 'from'] = value;
+    onChange(next);
+  };
+
+  return (
+    <div className="cf-filter">
+      <div className="cf-presets" role="group" aria-label="Lọc nhanh">
+        {PRESETS.map((preset) => (
+          <button key={preset.key} type="button" className={range.preset === preset.key ? 'is-active' : ''} onClick={() => onChange(rangeOf(preset.key))}>
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <div className="cf-dates">
+        <label className="cf-date"><CalendarGlyph /><span>Từ ngày</span><input type="date" value={range.from} onChange={(event) => setDay('from', event.target.value)} /></label>
+        <span className="cf-date-arrow" aria-hidden="true">→</span>
+        <label className="cf-date"><CalendarGlyph /><span>Đến ngày</span><input type="date" value={range.to} onChange={(event) => setDay('to', event.target.value)} /></label>
+      </div>
+      <span className="cf-count">{count} phiếu</span>
+    </div>
+  );
+}
+
+export function CashFlowHeader({ title, subtitle }: { title: string; subtitle: string }) {
+  return (
+    <header className="page-header">
+      <div>
+        <p className="eyebrow">Dòng tiền</p>
+        <h1>{title}</h1>
+        <p className="users-subtitle">{subtitle}</p>
+      </div>
+    </header>
+  );
+}
