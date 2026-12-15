@@ -10131,3 +10131,7 @@ body { background: var(--bg); }
   text-decoration: none;
 }
 .app-shell .page-header { gap: 16px; }
+
+/* ===== Voucher dialog: single scrollbar (only the form scrolls) ===== */
+.cf-dialog { overflow: hidden; }
+.cf-dialog form, .cf-dialog .cf-detail-body { max-height: calc(100vh - 2rem - 2px); }
