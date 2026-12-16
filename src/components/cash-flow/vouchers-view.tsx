@@ -79,7 +79,7 @@ export default function CashVouchersView() {
   const submit = async (event: React.FormEvent) => {
     event.preventDefault();
     setFormError('');
-    const missing = REQUIRED.find(([field]) => !form[field].trim()) ?? (!form.description.trim() ? ['description', 'diễn giải'] as const : null);
+    const missing = REQUIRED.find(([field]) => !(field === 'orderCode' && kind === 'chi') && !form[field].trim()) ?? (!form.description.trim() ? ['description', 'diễn giải'] as const : null);
     if (missing) {
       setFormError(`Vui lòng nhập ${missing[1]}.`);
       formRef.current?.querySelector<HTMLElement>(`[name=${missing[0]}]`)?.focus();
@@ -212,7 +212,7 @@ export default function CashVouchersView() {
             <label className="cf-field is-wide"><span>Tên khách hàng <em>*</em></span><input name="customerName" maxLength={150} autoComplete="off" value={form.customerName} onChange={(event) => set('customerName')(event.target.value)} /></label>
             <label className="cf-field is-wide"><span>Địa chỉ <em>*</em></span><input name="address" maxLength={250} autoComplete="off" value={form.address} onChange={(event) => set('address')(event.target.value)} /></label>
             <label className="cf-field"><span>Số điện thoại <em>*</em></span><input name="phone" type="tel" inputMode="tel" maxLength={20} autoComplete="off" value={form.phone} onChange={(event) => set('phone')(event.target.value)} /></label>
-            <label className="cf-field"><span>{isOut ? 'Chi tiền theo đơn hàng' : 'Thu tiền theo đơn hàng'} <em>*</em></span><input name="orderCode" maxLength={60} placeholder="Mã đơn hàng" autoComplete="off" value={form.orderCode} onChange={(event) => set('orderCode')(event.target.value)} /></label>
+            <label className="cf-field"><span>{isOut ? 'Chi tiền theo đơn hàng' : <>Thu tiền theo đơn hàng <em>*</em></>}</span><input name="orderCode" maxLength={60} placeholder="Mã đơn hàng" autoComplete="off" value={form.orderCode} onChange={(event) => set('orderCode')(event.target.value)} /></label>
             <label className="cf-field">
               <span>{isOut ? 'Số tiền chi' : 'Số tiền thu'} <em>*</em></span>
               <span className="cf-amount">

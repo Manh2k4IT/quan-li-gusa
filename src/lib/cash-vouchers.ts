@@ -99,11 +99,85 @@ export const RECEIPT_SOURCE_ACCOUNTS: PickerAccount[] = [
   { group: 'Nhà cung cấp hoàn tiền · phải trả', icon: 'supplier', code: '3388.04', name: 'Phải trả, phải nộp khác', note: 'Kho vải Bến Thành' },
 ].map((account) => ({ ...account, value: [account.code, account.name, account.note].filter(Boolean).join(' - ') }));
 
-// Tài khoản đích của phiếu chi: trả nhà cung cấp, hoặc hoàn tiền cho khách hàng.
-export const PAYMENT_TARGET_ACCOUNTS: PickerAccount[] = [
-  ...RECEIPT_SOURCE_ACCOUNTS.filter((account) => account.icon === 'supplier').map((account) => ({ ...account, group: 'Nhà cung cấp' })),
-  ...RECEIPT_SOURCE_ACCOUNTS.filter((account) => account.icon === 'customer').map((account) => ({ ...account, group: 'Khách hàng · hoàn tiền cho khách' })),
+// Tài khoản đích của phiếu chi: nợ phải trả và quỹ (331–357). Chỉ tài khoản chi tiết được chọn;
+// tài khoản tổng hợp (nhóm) là tiêu đề nhóm. 331 và 3388 tách theo chi nhánh.
+const BRANCHES = ['Chi nhánh 01', 'Kho vải Quận 4', 'Thời Trang Q4', 'Kho vải Bến Thành'];
+const byBranch = (code: string, parent: string): [string, string, string][] =>
+  BRANCHES.map((branch, index) => [`${code}.0${index + 1}`, branch, parent]);
+
+// [số hiệu nhóm, tên nhóm, [số, tên, ghi chú][]]
+const PAYMENT_TARGET_TREE: [string, string, [string, string, string?][]][] = [
+  ['331', 'Phải trả cho người bán', [...byBranch('331', 'Phải trả cho người bán'), ['3319', 'Hàng nhận chưa có hóa đơn']]],
+  ['333', 'Thuế và các khoản phải nộp Nhà nước', [
+    ['33311', 'Thuế GTGT đầu ra', 'Thuế GTGT phải nộp'],
+    ['33312', 'Thuế GTGT hàng nhập khẩu', 'Thuế GTGT phải nộp'],
+    ['3332', 'Thuế tiêu thụ đặc biệt'],
+    ['3333', 'Thuế xuất nhập khẩu'],
+    ['3334', 'Thuế thu nhập doanh nghiệp'],
+    ['3335', 'Thuế thu nhập cá nhân'],
+    ['3336', 'Thuế tài nguyên'],
+    ['3337', 'Thuế nhà đất, tiền thuê đất'],
+    ['33381', 'Thuế bảo vệ môi trường', 'Thuế BVMT và các loại thuế khác'],
+    ['33382', 'Các loại thuế khác', 'Thuế BVMT và các loại thuế khác'],
+    ['3339', 'Phí, lệ phí và các khoản phải nộp khác'],
+  ]],
+  ['334', 'Phải trả người lao động', [['3341', 'Phải trả công nhân viên'], ['3348', 'Phải trả người lao động khác']]],
+  ['335', 'Chi phí phải trả', [['335', 'Chi phí phải trả']]],
+  ['336', 'Phải trả nội bộ', [
+    ['3361', 'Phải trả nội bộ về vốn kinh doanh'],
+    ['3362', 'Phải trả nội bộ về chênh lệch tỷ giá'],
+    ['3363', 'Phải trả nội bộ về chi phí đi vay đủ điều kiện được vốn hóa'],
+    ['3368', 'Phải trả nội bộ khác'],
+  ]],
+  ['337', 'Thanh toán theo tiến độ kế hoạch hợp đồng xây dựng', [['337', 'Thanh toán theo tiến độ kế hoạch hợp đồng xây dựng']]],
+  ['338', 'Phải trả, phải nộp khác', [
+    ['3381', 'Tài sản thừa chờ xử lý'],
+    ['3382', 'Kinh phí công đoàn'],
+    ['3383', 'Bảo hiểm xã hội'],
+    ['3384', 'Bảo hiểm y tế'],
+    ['3385', 'Phải trả cổ phần hóa'],
+    ['3386', 'Bảo hiểm thất nghiệp'],
+    ['3387', 'Doanh thu chưa thực hiện'],
+    ...byBranch('3388', 'Phải trả, phải nộp khác'),
+  ]],
+  ['341', 'Vay dài hạn', [['3411', 'Các khoản đi vay'], ['3412', 'Nợ thuê tài chính']]],
+  ['343', 'Trái phiếu phát hành', [
+    ['34311', 'Mệnh giá', 'Trái phiếu thường'],
+    ['34312', 'Chiết khấu', 'Trái phiếu thường'],
+    ['34313', 'Phụ trội', 'Trái phiếu thường'],
+    ['3432', 'Trái phiếu chuyển đổi'],
+  ]],
+  ['344', 'Nhận ký quỹ, ký cược dài hạn', [['344', 'Nhận ký quỹ, ký cược dài hạn']]],
+  ['347', 'Thuế thu nhập hoãn lại phải trả', [['347', 'Thuế thu nhập hoãn lại phải trả']]],
+  ['352', 'Dự phòng phải trả', [
+    ['3521', 'Bảo hành sản phẩm hàng hóa'],
+    ['3522', 'Bảo hành công trình xây dựng'],
+    ['3523', 'Tái cơ cấu doanh nghiệp'],
+    ['3524', 'Dự phòng phải trả khác'],
+  ]],
+  ['353', 'Quỹ khen thưởng, phúc lợi', [
+    ['3531', 'Quỹ khen thưởng'],
+    ['3532', 'Quỹ phúc lợi'],
+    ['3533', 'Quỹ phúc lợi đã hình thành TSCĐ'],
+    ['3534', 'Quỹ thưởng ban điều hành công ty'],
+  ]],
+  ['356', 'Quỹ phát triển khoa học và công nghệ', [['3561', 'Quỹ phát triển KH&CN'], ['3562', 'Quỹ phát triển KH&CN đã hình thành TSCĐ']]],
+  ['357', 'Quỹ bình ổn giá', [['357', 'Quỹ bình ổn giá']]],
 ];
+
+const PAYMENT_TARGET_ICONS: Record<string, string> = { '331': 'supplier', '334': 'customer' };
+
+export const PAYMENT_TARGET_ACCOUNTS: PickerAccount[] = PAYMENT_TARGET_TREE.flatMap(([groupCode, groupName, items]) =>
+  items.map(([code, name, note = '']) => ({
+    group: `${groupCode} · ${groupName}`,
+    icon: PAYMENT_TARGET_ICONS[groupCode] ?? 'ledger',
+    code,
+    name,
+    note,
+    // Tài khoản theo chi nhánh giữ dạng cũ "331.01 - Phải trả cho người bán - Chi nhánh 01".
+    value: BRANCHES.includes(name) ? `${code} - ${note} - ${name}` : `${code} - ${name}`,
+  })),
+);
 
 export const ACCOUNT_LISTS = {
   paymentMethods: PAYMENT_METHODS,
@@ -131,7 +205,7 @@ export function validateVoucher(payload: Record<string, unknown>) {
   const customerName = text(payload.customerName, 150) || fail('Vui lòng nhập tên khách hàng.');
   const address = text(payload.address, 250) || fail('Vui lòng nhập địa chỉ.');
   const phone = text(payload.phone, 20) || fail('Vui lòng nhập số điện thoại.');
-  const orderCode = text(payload.orderCode, 60) || fail('Vui lòng nhập mã đơn hàng.');
+  const orderCode = text(payload.orderCode, 60) || (kind === 'chi' ? '' : fail('Vui lòng nhập mã đơn hàng.'));
   const description = text(payload.description, 1000) || fail('Vui lòng nhập diễn giải.');
   if (!/^[0-9+ ().-]{6,20}$/.test(phone)) fail('Số điện thoại không hợp lệ.');
   const amount = Number(String(payload.amount ?? '').replace(/[^\d]/g, ''));

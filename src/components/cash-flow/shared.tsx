@@ -89,7 +89,7 @@ function CalendarGlyph() {
   );
 }
 
-export function DateRangeFilter({ range, onChange, count }: { range: DateRange; onChange: (range: DateRange) => void; count: number }) {
+export function DateRangeFilter({ range, onChange, count, children }: { range: DateRange; onChange: (range: DateRange) => void; count?: number; children?: React.ReactNode }) {
   // Picking a date by hand clears the preset; the start never goes past the end.
   const setDay = (field: 'from' | 'to', value: string) => {
     const next = { ...range, [field]: value, preset: '' };
@@ -111,7 +111,8 @@ export function DateRangeFilter({ range, onChange, count }: { range: DateRange; 
         <span className="cf-date-arrow" aria-hidden="true">→</span>
         <label className="cf-date"><CalendarGlyph /><span>Đến ngày</span><input type="date" value={range.to} onChange={(event) => setDay('to', event.target.value)} /></label>
       </div>
-      <span className="cf-count">{count} phiếu</span>
+      {children}
+      {count === undefined ? null : <span className="cf-count">{count} phiếu</span>}
     </div>
   );
 }

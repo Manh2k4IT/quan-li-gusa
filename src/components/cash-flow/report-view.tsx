@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
+import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
 import { CashFlowHeader, DateRangeFilter, dayKey, formatDay, formatMoney, rangeOf, useCashVouchers, type CashVoucher, type DateRange } from '@/components/cash-flow/shared';
 
 // The voucher's bank account: the company account, else a 112x account in source / target.
@@ -11,16 +12,36 @@ function BankAccount({ voucher }: { voucher: CashVoucher }) {
   return <span className="cf-bank"><span className="cf-code">{code}</span>{rest.join(' - ')}</span>;
 }
 
+// "331.01 - Phải trả cho người bán - Chi nhánh 01" → "331.01".
+const codeOf = (value: string) => String(value || '').split(' - ')[0].trim();
+
 // Vouchers in time order with a running balance (receipts − payments).
 // The balance always runs from the first voucher, so it stays right whatever range is shown.
 export default function CashFlowReportView() {
   const { data, error } = useCashVouchers();
   const [range, setRange] = useState<DateRange>(() => rangeOf('7'));
+  const [account, setAccount] = useState('');
+
+  // Every account a voucher can use, once each by code: cash, bank, then the receipt / payment lists.
+  const accounts = useMemo(() => {
+    if (!data) return [];
+    const all = [
+      ...toPickerAccounts(data.sourceAccounts).map((item) => ({ ...item, group: item.icon === 'bank' ? 'Ngân hàng (112)' : 'Tiền mặt (111)' })),
+      ...toPickerAccounts(data.receiptSourceAccounts).map((item) => ({ ...item, group: `Phiếu thu · ${item.group}` })),
+      ...toPickerAccounts(data.paymentTargetAccounts),
+    ];
+    const seen = new Set<string>();
+    return all.filter((item) => !seen.has(item.code) && seen.add(item.code));
+  }, [data]);
+  const accountCode = codeOf(account);
+  const usesAccount = (voucher: CashVoucher) => !accountCode
+    || [voucher.sourceAccount, voucher.targetAccount, voucher.companyBankAccount].some((value) => codeOf(value) === accountCode);
 
   const sorted = (data?.vouchers ?? []).slice().sort((first, second) => first.createdAt.localeCompare(second.createdAt) || first.code.localeCompare(second.code));
   const rows: { voucher: CashVoucher; balance: number }[] = [];
   let balance = 0;
   for (const voucher of sorted) {
+    if (!usesAccount(voucher)) continue;
     balance += voucher.kind === 'chi' ? -voucher.amount : voucher.amount;
     const day = dayKey(new Date(voucher.createdAt));
     if ((range.from && day < range.from) || (range.to && day > range.to)) continue;
@@ -30,7 +51,15 @@ export default function CashFlowReportView() {
   return (
     <main className="workspace-page cf-page">
       <CashFlowHeader title="Báo cáo thu/chi" subtitle="Các phiếu theo thứ tự thời gian, số dư cộng dồn = tổng thu − tổng chi." />
-      {data ? <DateRangeFilter range={range} onChange={setRange} count={rows.length} /> : null}
+      {data ? (
+        <DateRangeFilter range={range} onChange={setRange}>
+          <div className="cf-account-filter">
+            <span id="cf-report-account" className="sr-only">Lọc theo tài khoản</span>
+            <AccountPicker accounts={accounts} value={account} onChange={setAccount} placeholder="Tất cả tài khoản" labelId="cf-report-account" alignRight />
+            {account ? <button type="button" className="cf-account-clear" aria-label="Bỏ lọc tài khoản" onClick={() => setAccount('')}>×</button> : null}
+          </div>
+        </DateRangeFilter>
+      ) : null}
       <div className="cf-table-wrap">
         <table className="cf-table cf-report-table">
           <thead>
@@ -45,7 +74,7 @@ export default function CashFlowReportView() {
             {!data ? (
               <tr><td colSpan={7} className="cf-table-empty">{error || 'Đang tải báo cáo...'}</td></tr>
             ) : !rows.length ? (
-              <tr><td colSpan={7} className="cf-table-empty">{sorted.length ? 'Không có phiếu nào trong khoảng ngày này.' : 'Chưa có phiếu thu chi nào.'}</td></tr>
+              <tr><td colSpan={7} className="cf-table-empty">{!sorted.length ? 'Chưa có phiếu thu chi nào.' : account ? 'Không có phiếu nào của tài khoản này trong khoảng ngày này.' : 'Không có phiếu nào trong khoảng ngày này.'}</td></tr>
             ) : rows.map(({ voucher, balance: running }) => {
               const isOut = voucher.kind === 'chi';
               return (
