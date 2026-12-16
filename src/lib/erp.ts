@@ -296,6 +296,36 @@ async function getErpCustomersUncached() {
   return customers;
 }
 
+// Addresses linked to customers, one row per (address, linked customer).
+async function getErpCustomerAddressesUncached() {
+  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
+  const fields = ['name', 'address_line1', 'address_line2', 'city', 'state', 'phone', 'is_primary_address', 'modified', '`tabDynamic Link`.link_name as link_name'];
+  const filters = [['Dynamic Link', 'link_doctype', '=', 'Customer']];
+
+  await ensureErpSessionCookie();
+
+  const addresses: Array<Record<string, unknown>> = [];
+  const pageSize = 2000;
+
+  for (let offset = 0; offset < 100000; offset += pageSize) {
+    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/Address?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify(filters))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
+      headers: getErpHeaders(),
+      cache: 'no-store',
+    });
+
+    if (!response.ok) {
+      throw new Error(`ERP address request failed: ${response.status} ${response.statusText}`);
+    }
+
+    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
+    const page = Array.isArray(payload.data) ? payload.data : [];
+    addresses.push(...page);
+    if (page.length < pageSize) break;
+  }
+
+  return addresses;
+}
+
 async function getErpSalesInvoicesUncached() {
   const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
   const fields = ['name', 'customer', 'customer_name', 'grand_total', 'posting_date', 'status', 'docstatus'];
@@ -1758,6 +1788,10 @@ function cachedErpRead<T>(key: string, load: () => Promise<T>): Promise<T> {
 
 export function getErpCustomers(...args: Parameters<typeof getErpCustomersUncached>): ReturnType<typeof getErpCustomersUncached> {
   return cachedErpRead(`getErpCustomers:${JSON.stringify(args)}`, () => getErpCustomersUncached(...args)) as ReturnType<typeof getErpCustomersUncached>;
+}
+
+export function getErpCustomerAddresses(): ReturnType<typeof getErpCustomerAddressesUncached> {
+  return cachedErpRead('getErpCustomerAddresses', getErpCustomerAddressesUncached) as ReturnType<typeof getErpCustomerAddressesUncached>;
 }
 
 export function getErpSalesInvoices(...args: Parameters<typeof getErpSalesInvoicesUncached>): ReturnType<typeof getErpSalesInvoicesUncached> {

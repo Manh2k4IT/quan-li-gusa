@@ -2,6 +2,7 @@
 
 import { useMemo, useRef, useState } from 'react';
 import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
+import CustomerSuggest from '@/components/cash-flow/customer-suggest';
 import { Icon } from '@/components/icons';
 import {
   CashFlowHeader,
@@ -229,7 +230,20 @@ export default function CashVouchersView() {
           </div>
 
           <div className="cf-fields">
-            <label className="cf-field is-wide"><span>Tên khách hàng <em>*</em></span><input name="customerName" maxLength={150} autoComplete="off" value={form.customerName} onChange={(event) => set('customerName')(event.target.value)} /></label>
+            <label className="cf-field is-wide">
+              <span>Tên khách hàng <em>*</em></span>
+              <CustomerSuggest
+                value={form.customerName}
+                onChange={set('customerName')}
+                // Picking an ERP customer fills in their phone and address; fields ERP leaves empty keep what was typed.
+                onPick={(customer) => setForm((current) => ({
+                  ...current,
+                  customerName: customer.name,
+                  phone: customer.phone || current.phone,
+                  address: customer.address || current.address,
+                }))}
+              />
+            </label>
             <label className="cf-field is-wide"><span>Địa chỉ <em>*</em></span><input name="address" maxLength={250} autoComplete="off" value={form.address} onChange={(event) => set('address')(event.target.value)} /></label>
             <label className="cf-field"><span>Số điện thoại <em>*</em></span><input name="phone" type="tel" inputMode="tel" maxLength={20} autoComplete="off" value={form.phone} onChange={(event) => set('phone')(event.target.value)} /></label>
             <label className="cf-field"><span>{isOut ? 'Chi tiền theo đơn hàng' : <>Thu tiền theo đơn hàng <em>*</em></>}</span><input name="orderCode" maxLength={60} placeholder="Mã đơn hàng" autoComplete="off" value={form.orderCode} onChange={(event) => set('orderCode')(event.target.value)} /></label>
