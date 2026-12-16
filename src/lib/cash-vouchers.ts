@@ -214,10 +214,10 @@ export function validateVoucher(payload: Record<string, unknown>) {
   if (!PAYMENT_METHODS.includes(paymentMethod)) fail('Vui lòng chọn phương thức thanh toán.');
   const sourceAccount = text(payload.sourceAccount, 120);
   const allowedSources = (kind === 'thu' ? RECEIPT_SOURCE_ACCOUNTS : SOURCE_ACCOUNTS).map((account) => account.value);
-  if (sourceAccount && !allowedSources.includes(sourceAccount)) fail('Tài khoản nguồn không có trong danh sách.');
+  if (sourceAccount && !allowedSources.includes(sourceAccount)) fail('Tài khoản ghi nợ không có trong danh sách.');
   const targetAccount = text(payload.targetAccount, 120);
   const allowedTargets = kind === 'chi' ? PAYMENT_TARGET_ACCOUNTS.map((account) => account.value) : TARGET_ACCOUNTS;
-  if (targetAccount && !allowedTargets.includes(targetAccount)) fail('Tài khoản đích không có trong danh sách.');
+  if (targetAccount && !allowedTargets.includes(targetAccount)) fail('Tài khoản ghi có không có trong danh sách.');
   const companyBankAccount = text(payload.companyBankAccount, 150) || fail('Vui lòng chọn tài khoản ngân hàng Công ty.');
   if (!COMPANY_BANK_ACCOUNTS.some((account) => account.value === companyBankAccount)) fail('Tài khoản ngân hàng Công ty không có trong danh sách.');
   return { kind, customerName, address, phone, orderCode, amount, paymentMethod, description, sourceAccount, targetAccount, companyBankAccount };

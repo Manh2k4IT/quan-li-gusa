@@ -278,12 +278,12 @@ export default function CashVouchersView() {
               </div>
             </fieldset>
             <div className="cf-field">
-              <span id="cf-source-label">Tài khoản nguồn</span>
-              <AccountPicker accounts={pickers.source} value={form.sourceAccount} onChange={set('sourceAccount')} placeholder="Chọn tài khoản nguồn" labelId="cf-source-label" />
+              <span id="cf-source-label">Tài khoản ghi nợ</span>
+              <AccountPicker accounts={pickers.source} value={form.sourceAccount} onChange={set('sourceAccount')} placeholder="Chọn tài khoản ghi nợ" labelId="cf-source-label" />
             </div>
             <div className="cf-field">
-              <span id="cf-target-label">Tài khoản đích</span>
-              <AccountPicker accounts={pickers.target} value={form.targetAccount} onChange={set('targetAccount')} placeholder="Chọn tài khoản đích" labelId="cf-target-label" alignRight />
+              <span id="cf-target-label">Tài khoản ghi có</span>
+              <AccountPicker accounts={pickers.target} value={form.targetAccount} onChange={set('targetAccount')} placeholder="Chọn tài khoản ghi có" labelId="cf-target-label" alignRight />
             </div>
             <div className="cf-field is-wide">
               <span><span id="cf-company-label">Tài khoản ngân hàng Công ty</span> <em>*</em></span>
@@ -325,8 +325,8 @@ export default function CashVouchersView() {
                 ['Địa chỉ', detail.address, true],
                 ['Số điện thoại', detail.phone, false],
                 [detail.kind === 'chi' ? 'Chi tiền theo đơn hàng' : 'Thu tiền theo đơn hàng', detail.orderCode, false],
-                ['Tài khoản nguồn', detail.sourceAccount, true],
-                ['Tài khoản đích', detail.targetAccount, true],
+                ['Tài khoản ghi nợ', detail.sourceAccount, true],
+                ['Tài khoản ghi có', detail.targetAccount, true],
                 ['Tài khoản ngân hàng Công ty', detail.companyBankAccount, true],
                 ['Diễn giải', detail.description, true],
               ] as const).map(([label, value, wide]) => (
