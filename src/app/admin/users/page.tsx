@@ -319,12 +319,14 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
                         </div>
                       </td>
                       <td>
-                        <select form={formId} name="role" defaultValue={user.role} aria-label={`Vai trò của ${user.name}`} className={`ul-select ul-role-${user.role.toLowerCase()}`}>
+                        {/* Keyed by the saved value: after Lưu, React resets the form to each field's default, so the
+                            selects are rebuilt with the new value as default instead of snapping back to the old one. */}
+                        <select key={user.role} form={formId} name="role" defaultValue={user.role} aria-label={`Vai trò của ${user.name}`} className={`ul-select ul-role-${user.role.toLowerCase()}`}>
                           {ROLE_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
                         </select>
                       </td>
                       <td>
-                        <select form={formId} name="category" defaultValue={user.category || 'Chưa phân loại'} aria-label={`Phân loại của ${user.name}`} className="ul-select">
+                        <select key={user.category || 'Chưa phân loại'} form={formId} name="category" defaultValue={user.category || 'Chưa phân loại'} aria-label={`Phân loại của ${user.name}`} className="ul-select">
                           {CATEGORY_OPTIONS.map((option) => <option key={option} value={option}>{option}</option>)}
                         </select>
                       </td>
