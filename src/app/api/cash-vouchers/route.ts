@@ -6,7 +6,6 @@ import {
   ACCOUNT_LISTS,
   VoucherInputError,
   canDeleteVouchers,
-  canSeeAllVouchers,
   nextVoucherCode,
   validateVoucher,
   voucherCodePrefix,
@@ -18,7 +17,6 @@ export async function GET() {
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
   const vouchers = await prisma.cashVoucher.findMany({
-    where: canSeeAllVouchers(session.role) ? {} : { createdById: voucherOwnerKey(session) },
     orderBy: [{ createdAt: 'desc' }, { code: 'desc' }],
   });
 

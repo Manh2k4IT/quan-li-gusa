@@ -188,9 +188,8 @@ export const ACCOUNT_LISTS = {
   companyBankAccounts: COMPANY_BANK_ACCOUNTS,
 };
 
-// Every role uses Dòng tiền; CEO/Quản lý see and delete every voucher, a Sale sees only their own.
-export const canSeeAllVouchers = (role: Role) => role === 'CEO' || role === 'MANAGER';
-export const canDeleteVouchers = (role: Role) => role === 'CEO' || role === 'MANAGER';
+// Every role sees every voucher; only the CEO can delete one.
+export const canDeleteVouchers = (role: Role) => role === 'CEO';
 export const voucherOwnerKey = (session: SessionUser) => session.id || session.email;
 
 export class VoucherInputError extends Error {}

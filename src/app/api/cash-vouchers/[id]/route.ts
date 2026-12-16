@@ -7,7 +7,7 @@ import { canDeleteVouchers } from '@/lib/cash-vouchers';
 export async function DELETE(_request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
-  if (!canDeleteVouchers(session.role)) return NextResponse.json({ message: 'Chỉ CEO/Quản lý được xóa phiếu.' }, { status: 403 });
+  if (!canDeleteVouchers(session.role)) return NextResponse.json({ message: 'Chỉ CEO được xóa phiếu.' }, { status: 403 });
 
   const { id } = await params;
   const { count } = await prisma.cashVoucher.deleteMany({ where: { id } });
