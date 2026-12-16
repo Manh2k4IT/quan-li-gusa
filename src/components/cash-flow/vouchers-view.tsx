@@ -39,6 +39,24 @@ const REQUIRED: [keyof FormState, string][] = [
   ['amount', 'số tiền'],
 ];
 
+// Backdrop click closes a dialog only when both the press and the release land outside its box,
+// so selecting text or clicking a gap / the scrollbar inside the form never closes it.
+const outsideBox = (element: HTMLElement, x: number, y: number) => {
+  const box = element.getBoundingClientRect();
+  return x < box.left || x > box.right || y < box.top || y > box.bottom;
+};
+const onBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => event.target === event.currentTarget && outsideBox(event.currentTarget, event.clientX, event.clientY);
+const backdropClose = {
+  onMouseDown: (event: React.MouseEvent<HTMLDialogElement>) => {
+    event.currentTarget.dataset.pressedOutside = onBackdrop(event) ? '1' : '';
+  },
+  onClick: (event: React.MouseEvent<HTMLDialogElement>) => {
+    const dialog = event.currentTarget;
+    if (dialog.dataset.pressedOutside && onBackdrop(event)) dialog.close();
+    dialog.dataset.pressedOutside = '';
+  },
+};
+
 const ArrowIn = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M4 20h16" /></svg>;
 const ArrowOut = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4" /><path d="m7 9 5-5 5 5" /><path d="M4 20h16" /></svg>;
 
@@ -67,9 +85,10 @@ export default function CashVouchersView() {
   const isOut = kind === 'chi';
   const set = (field: keyof FormState) => (value: string) => setForm((current) => ({ ...current, [field]: value }));
 
+  const isDirty = Object.values(form).some((value) => value.trim());
   const openCreate = (next: Kind) => {
+    if (next !== kind) setForm(EMPTY_FORM);
     setKind(next);
-    setForm(EMPTY_FORM);
     setFormError('');
     setNotice('');
     dialog.current?.showModal();
@@ -100,6 +119,7 @@ export default function CashVouchersView() {
       const voucher = payload.voucher as CashVoucher;
       setData((current) => (current ? { ...current, vouchers: [voucher, ...current.vouchers] } : current));
       dialog.current?.close();
+      setForm(EMPTY_FORM);
       setNotice(`Đã lưu phiếu ${voucher.kind === 'chi' ? 'chi' : 'thu'} ${voucher.code} · ${formatMoney(voucher.amount)} đ.`);
     } catch (problem) {
       setFormError(problem instanceof Error ? problem.message : 'Không lưu được phiếu.');
@@ -197,7 +217,7 @@ export default function CashVouchersView() {
         </>
       )}
 
-      <dialog ref={dialog} className={`cf-dialog${isOut ? ' is-out' : ''}`} aria-labelledby="cf-form-title" onClick={(event) => { if (event.target === event.currentTarget) dialog.current?.close(); }}>
+      <dialog ref={dialog} className={`cf-dialog${isOut ? ' is-out' : ''}`} aria-labelledby="cf-form-title" {...backdropClose} onCancel={(event) => { if (isDirty) event.preventDefault(); }}>
         <form ref={formRef} noValidate onSubmit={submit}>
           <div className="cf-dialog-head">
             <span className="cf-action-icon">{isOut ? <ArrowOut /> : <ArrowIn />}</span>
@@ -266,7 +286,7 @@ export default function CashVouchersView() {
         </form>
       </dialog>
 
-      <dialog ref={detailDialog} className={`cf-dialog cf-detail${detail?.kind === 'chi' ? ' is-out' : ''}`} aria-labelledby="cf-detail-title" onClick={(event) => { if (event.target === event.currentTarget) detailDialog.current?.close(); }}>
+      <dialog ref={detailDialog} className={`cf-dialog cf-detail${detail?.kind === 'chi' ? ' is-out' : ''}`} aria-labelledby="cf-detail-title" {...backdropClose}>
         {detail ? (
           <div className="cf-detail-body">
             <div className="cf-detail-head">

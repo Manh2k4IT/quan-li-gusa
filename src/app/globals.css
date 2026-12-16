@@ -10166,3 +10166,31 @@ body { background: var(--bg); }
 /* ===== Voucher dialog: single scrollbar (only the form scrolls) ===== */
 .cf-dialog { overflow: hidden; }
 .cf-dialog form, .cf-dialog .cf-detail-body { max-height: calc(100vh - 2rem - 2px); }
+
+/* MISA look: labels, tags and pill buttons use small square corners, not pills.
+   Dots, avatars, progress tracks, scrollbars and count bubbles stay round. */
+.badge,
+.status-badge,
+.plan-status,
+.plan-source,
+.product-ai-mode,
+.product-stock-status,
+.customer-segment-badge,
+.customer-lifecycle-badge,
+.customer-warning-badge,
+.attendance-note-type,
+.users-self,
+.cx-group,
+.cx-result,
+.kpi-tile-trend,
+.insight-live,
+.insight-card-tag,
+.assistant-suggestions button,
+.ul-tabs a span,
+.mv-pill,
+.cf-count,
+.cf-dialog-actions button,
+.cf-detail-kind,
+.cf-detail-amount em {
+  border-radius: 3px;
+}
