@@ -10,7 +10,7 @@ const PAGE_SIZE = 50;
 export async function GET(request: Request) {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
-  if (session.role !== 'CEO' && session.role !== 'MANAGER') return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
+  const canAssign = session.role === 'CEO' || session.role === 'MANAGER';
 
   const url = new URL(request.url);
   const query = (url.searchParams.get('q') ?? '').trim().toLowerCase();
@@ -26,7 +26,8 @@ export async function GET(request: Request) {
     const [directory, assignments, sales] = await Promise.all([
       getCustomerDirectory(),
       prisma.customerAssignment.findMany({ include: { sale: { select: { id: true, name: true } } } }),
-      prisma.user.findMany({ where: { role: 'SALE' }, select: { id: true, name: true, email: true, category: true }, orderBy: { name: 'asc' } }),
+      // The list of sales is only needed by those who assign customers.
+      !canAssign ? [] : prisma.user.findMany({ where: { role: 'SALE' }, select: { id: true, name: true, email: true, category: true }, orderBy: { name: 'asc' } }),
     ]);
     const assignmentByKey = new Map(assignments.map((assignment) => [assignment.customerKey, assignment]));
     const lastMonth = getPreviousMonthRange();

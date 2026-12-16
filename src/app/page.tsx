@@ -12,10 +12,6 @@ export default async function Home({ searchParams }: { searchParams: Promise<{ w
     redirect('/login');
   }
 
-  if (session.role === 'SALE') {
-    redirect('/sales-reports');
-  }
-
   const erpData = await getErpDashboardData();
   const params = await searchParams;
   const warehouse = params.warehouse;

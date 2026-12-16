@@ -22,7 +22,7 @@ function fallbackInsights(input: { reports: Array<{ revenue: number; orderStatus
 export async function GET() {
   try {
     const session = getSession(await cookies());
-    if (!session || (session.role !== 'CEO' && session.role !== 'MANAGER')) {
+    if (!session) {
       return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
     }
 

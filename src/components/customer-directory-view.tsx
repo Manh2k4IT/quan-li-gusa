@@ -42,7 +42,8 @@ function currentMonthRange() {
   return { start: `${prefix}-01`, end: `${prefix}-${pad(lastDay)}` };
 }
 
-export default function CustomerDirectoryView() {
+// Sale accounts see the list read-only: no selecting, assigning or unassigning.
+export default function CustomerDirectoryView({ canAssign = true }: { canAssign?: boolean }) {
   const [filters, setFilters] = useState({ q: '', group: '', status: '', sort: 'revenue', page: 1 });
   const [search, setSearch] = useState('');
   const [reloadToken, setReloadToken] = useState(0);
@@ -200,22 +201,22 @@ export default function CustomerDirectoryView() {
             <table className="users-table">
               <thead>
                 <tr>
-                  <th className="cx-check"><input type="checkbox" checked={allOnPageSelected} onChange={togglePage} aria-label="Chọn tất cả trong trang" /></th>
+                  {canAssign ? <th className="cx-check"><input type="checkbox" checked={allOnPageSelected} onChange={togglePage} aria-label="Chọn tất cả trong trang" /></th> : null}
                   <th>Khách hàng</th>
                   <th className="cx-num">Số đơn</th>
                   <th className="cx-num">Tổng đã mua</th>
                   <th className="cx-num">Tháng trước{data.lastMonthLabel ? ` (${data.lastMonthLabel})` : ''}</th>
                   <th>Mua gần nhất</th>
                   <th>Sale phụ trách</th>
-                  <th aria-label="Thao tác" />
+                  {canAssign ? <th aria-label="Thao tác" /> : null}
                 </tr>
               </thead>
               <tbody>
                 {pageRows.length === 0 ? (
-                  <tr><td colSpan={8} className="cx-empty-row">Không có khách hàng phù hợp bộ lọc.</td></tr>
+                  <tr><td colSpan={canAssign ? 8 : 6} className="cx-empty-row">Không có khách hàng phù hợp bộ lọc.</td></tr>
                 ) : pageRows.map((row) => (
                   <tr key={row.key} className={selected.has(row.key) ? 'cx-row-selected' : undefined}>
-                    <td className="cx-check"><input type="checkbox" checked={selected.has(row.key)} onChange={() => toggle(row)} aria-label={`Chọn ${row.name}`} /></td>
+                    {canAssign ? <td className="cx-check"><input type="checkbox" checked={selected.has(row.key)} onChange={() => toggle(row)} aria-label={`Chọn ${row.name}`} /></td> : null}
                     <td>
                       <div className="users-identity">
                         <span className="users-avatar">{row.name.charAt(0).toUpperCase()}</span>
@@ -238,14 +239,14 @@ export default function CustomerDirectoryView() {
                         </div>
                       ) : <span className="cx-unassigned">Chưa giao</span>}
                     </td>
-                    <td>
+                    {canAssign ? <td>
                       <div className="cx-row-actions">
                         <button type="button" className="ghost-btn users-save" onClick={() => startEdit(row)}>{row.assignment ? 'Sửa' : 'Giao'}</button>
                         {row.assignment ? (
                           <button type="button" className="users-delete" onClick={() => unassign([row.key])} aria-label={`Bỏ giao ${row.name}`}><Icon name="trash" size={16} /></button>
                         ) : null}
                       </div>
-                    </td>
+                    </td> : null}
                   </tr>
                 ))}
               </tbody>
@@ -262,7 +263,7 @@ export default function CustomerDirectoryView() {
         ) : null}
       </section>
 
-      {selected.size > 0 ? (
+      {canAssign && selected.size > 0 ? (
         <section className="cx-assign-bar">
           <div className="cx-assign-head">
             <strong>Giao {selected.size} khách hàng</strong>

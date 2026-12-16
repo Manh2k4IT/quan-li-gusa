@@ -45,7 +45,6 @@ const settle = async <T,>(promise: Promise<T>) => {
 export async function GET(request: Request) {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
-  if (session.role === 'SALE') return NextResponse.json({ message: 'Forbidden' }, { status: 403 });
 
   const requestedYear = Number(new URL(request.url).searchParams.get('year'));
   const year = Number.isInteger(requestedYear) && requestedYear > 2000 && requestedYear < 2100 ? requestedYear : new Date().getFullYear();

@@ -1,23 +1,29 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionCookieOptions } from '@/lib/session-cookie';
+import { isSalePageAllowed } from '@/lib/sale-access';
 
-function isValidSession(value: string) {
+function readSession(value: string | undefined): { email?: string; role?: string } | null {
+  if (!value) return null;
   try {
-    return Boolean(JSON.parse(value)?.email);
+    const session = JSON.parse(value);
+    return session?.email ? session : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export function proxy(request: NextRequest) {
   const session = request.cookies.get(SESSION_COOKIE)?.value;
+  const user = readSession(session);
 
-  if (!session || !isValidSession(session)) {
+  if (!session || !user) {
     return NextResponse.next();
   }
 
-  const response = request.nextUrl.pathname === '/login'
+  const { pathname } = request.nextUrl;
+  const blockedForSale = user.role === 'SALE' && !pathname.startsWith('/api/') && !isSalePageAllowed(pathname);
+  const response = pathname === '/login' || blockedForSale
     ? NextResponse.redirect(new URL('/', request.url))
     : NextResponse.next();
 

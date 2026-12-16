@@ -21,30 +21,6 @@ type NavChild = { href: string; label: string };
 type NavItem = { href: string; label: string; icon: IconName; children?: NavChild[]; match?: string[] };
 type NavSection = { title: string; items: NavItem[] };
 
-const groupChildren = (base: string): NavChild[] => [
-  { href: `${base}?group=fashion-q4`, label: 'Thời trang Quận 4' },
-  { href: `${base}?group=fabric-q4`, label: 'Vải Quận 4' },
-  { href: `${base}?group=fabric-ben-thanh`, label: 'Vải Bến Thành' },
-];
-
-const SALES_SECTION: NavSection = {
-  title: 'Sale',
-  items: [
-    { href: '/sales-reports', label: 'Báo cáo Sale nhập', icon: 'fileText' },
-    { href: '/sales-plan', label: 'Báo cáo kế hoạch', icon: 'target' },
-    { href: '/customer-analysis', label: 'Phân tích khách hàng', icon: 'userCheck', children: groupChildren('/customer-analysis') },
-    { href: '/product-analysis', label: 'Phân tích sản phẩm', icon: 'package', children: groupChildren('/product-analysis') },
-  ],
-};
-
-const SALE_CUSTOMER_SECTION: NavSection = {
-  title: 'Khách hàng',
-  items: [
-    { href: '/my-customers', label: 'Khách hàng của tôi', icon: 'userCheck' },
-    { href: '/customer-history', label: 'Lịch sử chăm khách', icon: 'clock' },
-  ],
-};
-
 const CASH_FLOW_SECTION: NavSection = {
   title: 'Dòng tiền',
   items: [
@@ -53,6 +29,23 @@ const CASH_FLOW_SECTION: NavSection = {
     { href: '/cash-flow-daily', label: 'Thống kê tiền theo ngày', icon: 'calendar' },
   ],
 };
+
+const AI_SECTION: NavSection = {
+  title: 'Trợ lý AI',
+  items: [
+    { href: '/ai-brain', label: 'Trí tuệ AI', icon: 'sparkles' },
+    { href: '/ai-chat', label: 'Trò chuyện AI', icon: 'message' },
+    { href: '/ai-workflow', label: 'Luồng tự động', icon: 'workflow' },
+  ],
+};
+
+// Sale only gets these pages; src/lib/sale-access.ts keeps them out of every other page.
+const SALE_SECTIONS: NavSection[] = [
+  { title: 'Tổng quan', items: [{ href: '/', label: 'Dashboard điều hành', icon: 'dashboard' }] },
+  { title: 'Khách hàng', items: [{ href: '/customers', label: 'Danh sách khách hàng', icon: 'users' }] },
+  CASH_FLOW_SECTION,
+  AI_SECTION,
+];
 
 const MANAGEMENT_SECTIONS: NavSection[] = [
   {
@@ -84,18 +77,11 @@ const MANAGEMENT_SECTIONS: NavSection[] = [
       { href: '/reports', label: 'Báo cáo', icon: 'fileText', match: ['/sales-reports', '/sales-plan', '/customer-analysis', '/product-analysis', '/daily-reports', '/attendance'] },
     ],
   },
-  {
-    title: 'Trợ lý AI',
-    items: [
-      { href: '/ai-brain', label: 'Trí tuệ AI', icon: 'sparkles' },
-      { href: '/ai-chat', label: 'Trò chuyện AI', icon: 'message' },
-      { href: '/ai-workflow', label: 'Luồng tự động', icon: 'workflow' },
-    ],
-  },
+  AI_SECTION,
 ];
 
 export function getNavSections(role: SidebarUser['role'] | undefined): NavSection[] {
-  return role === 'SALE' ? [SALE_CUSTOMER_SECTION, CASH_FLOW_SECTION, SALES_SECTION] : MANAGEMENT_SECTIONS;
+  return role === 'SALE' ? SALE_SECTIONS : MANAGEMENT_SECTIONS;
 }
 
 function isPathActive(pathname: string, href: string) {
