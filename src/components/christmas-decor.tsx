@@ -33,10 +33,18 @@ export default function ChristmasDecor() {
   const [on, setOn] = useState(false);
 
   useEffect(() => {
-    const check = () => setOn(isChristmasSeason());
+    const check = () => {
+      const season = isChristmasSeason();
+      setOn(season);
+      // Lets globals.css dress the sidebar for Christmas too.
+      document.documentElement.classList.toggle('is-xmas', season);
+    };
     check();
     const timer = window.setInterval(check, RECHECK_MS);
-    return () => window.clearInterval(timer);
+    return () => {
+      window.clearInterval(timer);
+      document.documentElement.classList.remove('is-xmas');
+    };
   }, []);
 
   if (!on) return null;
