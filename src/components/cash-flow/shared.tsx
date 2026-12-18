@@ -16,6 +16,7 @@ export type CashVoucher = {
   sourceAccount: string;
   targetAccount: string;
   companyBankAccount: string;
+  createdById: string;
   createdBy: string;
   createdAt: string;
 };
@@ -25,6 +26,9 @@ export type ApiAccount = { group?: string; icon?: string; code: string; name: st
 export type CashVoucherPayload = {
   vouchers: CashVoucher[];
   canDelete: boolean;
+  // CEO, Quản lý and Kế toán trưởng edit any voucher at any time; others only their own within 12 hours.
+  editAnytime: boolean;
+  ownerKey: string;
   paymentMethods: string[];
   sourceAccounts: ApiAccount[];
   receiptSourceAccounts: ApiAccount[];

@@ -208,6 +208,8 @@ enum Role {
   CEO
   MANAGER
   SALE
+  CHIEF_ACCOUNTANT
+  ACCOUNTANT
 }
 
 model Customer {

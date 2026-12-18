@@ -8,7 +8,8 @@ export type PickerAccount = { group: string; icon: string; code: string; name: s
 export type CompanyBankAccount = { code: string; name: string; unit: string; value: string };
 
 export const MAX_AMOUNT = 100_000_000_000;
-export const PAYMENT_METHODS = ['Tiền mặt', 'Chuyển khoản'];
+export const BANK_TRANSFER = 'Chuyển khoản';
+export const PAYMENT_METHODS = ['Tiền mặt', BANK_TRANSFER];
 
 // Tài khoản nguồn của phiếu chi: chi tiền mặt (111x) và chi chuyển khoản (112x). Giá trị lưu là "số - tên".
 export const SOURCE_ACCOUNTS: PickerAccount[] = [
@@ -188,9 +189,23 @@ export const ACCOUNT_LISTS = {
   companyBankAccounts: COMPANY_BANK_ACCOUNTS,
 };
 
-// Every role sees every voucher; only the CEO can delete one.
-export const canDeleteVouchers = (role: Role) => role === 'CEO';
+// Every role sees every voucher; only the CEO and Kế toán trưởng can delete one.
+export const canDeleteVouchers = (role: Role) => role === 'CEO' || role === 'CHIEF_ACCOUNTANT';
 export const voucherOwnerKey = (session: SessionUser) => session.id || session.email;
+
+// A voucher stays editable for 12 hours after it is created, and only by the person who made it.
+// CEO, Quản lý (admin) and Kế toán trưởng can edit any voucher at any time.
+export const EDIT_WINDOW_MS = 12 * 60 * 60 * 1000;
+export const canEditAnytime = (role: Role) => role === 'CEO' || role === 'MANAGER' || role === 'CHIEF_ACCOUNTANT';
+export const editDeadline = (createdAt: Date | string) => new Date(createdAt).getTime() + EDIT_WINDOW_MS;
+
+// Why this session may not edit the voucher, or null when it may.
+export function editBlockReason(session: SessionUser, voucher: { createdById: string; createdAt: Date | string }, now = Date.now()) {
+  if (canEditAnytime(session.role)) return null;
+  if (voucher.createdById !== voucherOwnerKey(session)) return 'Bạn chỉ được sửa phiếu do mình lập.';
+  if (now >= editDeadline(voucher.createdAt)) return 'Đã quá 12 giờ kể từ lúc lập phiếu, không thể sửa nữa.';
+  return null;
+}
 
 export class VoucherInputError extends Error {}
 
@@ -211,6 +226,10 @@ export function validateVoucher(payload: Record<string, unknown>) {
   if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_AMOUNT) fail('Số tiền phải lớn hơn 0.');
   const paymentMethod = text(payload.paymentMethod, 40);
   if (!PAYMENT_METHODS.includes(paymentMethod)) fail('Vui lòng chọn phương thức thanh toán.');
+  // Cash vouchers carry no accounts: the form shows them only for bank transfers.
+  if (paymentMethod !== BANK_TRANSFER) {
+    return { kind, customerName, address, phone, orderCode, amount, paymentMethod, description, sourceAccount: '', targetAccount: '', companyBankAccount: '' };
+  }
   const sourceAccount = text(payload.sourceAccount, 120);
   const allowedSources = (kind === 'thu' ? RECEIPT_SOURCE_ACCOUNTS : SOURCE_ACCOUNTS).map((account) => account.value);
   if (sourceAccount && !allowedSources.includes(sourceAccount)) fail('Tài khoản ghi có không có trong danh sách.');

@@ -16,7 +16,12 @@ const ROLE_OPTIONS = [
   { value: 'CEO', label: 'CEO' },
   { value: 'MANAGER', label: 'Quản lý' },
   { value: 'SALE', label: 'Sale' },
+  { value: 'CHIEF_ACCOUNTANT', label: 'Kế toán trưởng' },
+  { value: 'ACCOUNTANT', label: 'Kế toán viên' },
 ] as const;
+
+type RoleValue = (typeof ROLE_OPTIONS)[number]['value'];
+const isRoleValue = (value: string): value is RoleValue => ROLE_OPTIONS.some((option) => option.value === value);
 
 const CATEGORY_OPTIONS = ['Chưa phân loại', 'Thời trang Quận 4', 'Kho vải Quận 4', 'Kho vải Bến Thành', 'Tổng điều hành'];
 
@@ -64,7 +69,7 @@ async function updateUserRole(formData: FormData) {
 
   const targetUser = await prisma.user.findUnique({ where: { id: userId } });
   const roleValue = String(formData.get('role') ?? targetUser?.role ?? 'SALE');
-  const role = (['CEO', 'MANAGER', 'SALE'].includes(roleValue) ? roleValue : 'SALE') as 'CEO' | 'MANAGER' | 'SALE';
+  const role: RoleValue = isRoleValue(roleValue) ? roleValue : 'SALE';
   const categoryValue = String(formData.get('category') ?? targetUser?.category ?? 'Chưa phân loại');
   const category = ['Thời trang Quận 4', 'Kho vải Quận 4', 'Kho vải Bến Thành', 'Tổng điều hành', 'Chưa phân loại'].includes(categoryValue)
     ? categoryValue
@@ -103,7 +108,7 @@ async function createUser(formData: FormData) {
   const password = String(formData.get('password') ?? '').trim();
   const rawRole = String(formData.get('role') ?? 'SALE');
   const rawCategory = String(formData.get('category') ?? 'Chưa phân loại');
-  const role = (['CEO', 'MANAGER', 'SALE'].includes(rawRole) ? rawRole : 'SALE') as 'CEO' | 'MANAGER' | 'SALE';
+  const role: RoleValue = isRoleValue(rawRole) ? rawRole : 'SALE';
   const category = ['Thời trang Quận 4', 'Kho vải Quận 4', 'Kho vải Bến Thành', 'Tổng điều hành', 'Chưa phân loại'].includes(rawCategory)
     ? rawCategory
     : 'Chưa phân loại';

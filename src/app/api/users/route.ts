@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import type { Role } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
 
 export async function GET(request: Request) {
@@ -7,7 +8,7 @@ export async function GET(request: Request) {
     const role = searchParams.get('role');
 
     const users = await prisma.user.findMany({
-      where: role ? { role: role as 'CEO' | 'MANAGER' | 'SALE' } : undefined,
+      where: role ? { role: role as Role } : undefined,
       select: {
         id: true,
         email: true,

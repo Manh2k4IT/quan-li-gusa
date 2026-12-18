@@ -3,6 +3,7 @@
 import { Suspense } from 'react';
 import { usePathname } from 'next/navigation';
 import AppHeader from '@/components/app-header';
+import ChristmasDecor from '@/components/christmas-decor';
 import AppSidebar, { type SidebarUser } from '@/components/app-sidebar';
 import GreetingTicker from '@/components/greeting-ticker';
 import MissionPopup from '@/components/mission-popup';
@@ -12,7 +13,7 @@ export default function AppShell({ user, children }: { user: SidebarUser | null;
   const pathname = usePathname();
 
   if (pathname === '/login') {
-    return <>{children}</>;
+    return <>{children}<ChristmasDecor /></>;
   }
 
   const shell = (
@@ -31,6 +32,7 @@ export default function AppShell({ user, children }: { user: SidebarUser | null;
       </div>
       {user ? <NotificationBell /> : null}
       {user ? <MissionPopup /> : null}
+      <ChristmasDecor />
     </div>
   );
 

@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionCookieOptions } from '@/lib/session-cookie';
-import { isSalePageAllowed } from '@/lib/sale-access';
+import { isPageAllowed } from '@/lib/sale-access';
 
 function readSession(value: string | undefined): { email?: string; role?: string } | null {
   if (!value) return null;
@@ -22,8 +22,8 @@ export function proxy(request: NextRequest) {
   }
 
   const { pathname } = request.nextUrl;
-  const blockedForSale = user.role === 'SALE' && !pathname.startsWith('/api/') && !isSalePageAllowed(pathname);
-  const response = pathname === '/login' || blockedForSale
+  const blockedForRole = !pathname.startsWith('/api/') && !isPageAllowed(user.role, pathname);
+  const response = pathname === '/login' || blockedForRole
     ? NextResponse.redirect(new URL('/', request.url))
     : NextResponse.next();
 

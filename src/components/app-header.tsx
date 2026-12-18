@@ -141,7 +141,7 @@ export default function AppHeader({ user }: { user: SidebarUser }) {
 
       <div className="app-header-tools">
         <PageSearch pages={pages} />
-        {user.role !== 'SALE' ? (
+        {user.role === 'CEO' || user.role === 'MANAGER' ? (
           <Link href="/admin/users" className="app-header-icon" aria-label="Quản lý người dùng" title="Quản lý người dùng">
             <Icon name="settings" size={21} />
           </Link>

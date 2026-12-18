@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
 import CustomerSuggest from '@/components/cash-flow/customer-suggest';
 import { Icon } from '@/components/icons';
@@ -15,6 +15,7 @@ import {
   type CashVoucher,
   type DateRange,
 } from '@/components/cash-flow/shared';
+import { BANK_TRANSFER, editDeadline } from '@/lib/cash-vouchers';
 
 type Kind = 'thu' | 'chi';
 type FormState = {
@@ -58,6 +59,13 @@ const backdropClose = {
   },
 };
 
+// "Còn 11 giờ 05 phút" for the time left to edit a voucher.
+const formatLeft = (ms: number) => {
+  const minutes = Math.ceil(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  return hours ? `Còn ${hours} giờ ${String(minutes % 60).padStart(2, '0')} phút` : `Còn ${minutes} phút`;
+};
+
 const ArrowIn = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11" /><path d="m7 10 5 5 5-5" /><path d="M4 20h16" /></svg>;
 const ArrowOut = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15V4" /><path d="m7 9 5-5 5 5" /><path d="M4 20h16" /></svg>;
 
@@ -70,6 +78,13 @@ export default function CashVouchersView() {
   const [formError, setFormError] = useState('');
   const [saving, setSaving] = useState(false);
   const [detail, setDetail] = useState<CashVoucher | null>(null);
+  const [editing, setEditing] = useState<CashVoucher | null>(null);
+  // Ticks every 30 seconds so the time left to edit counts down and the pencil disappears when it runs out.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
   const dialog = useRef<HTMLDialogElement>(null);
   const detailDialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -84,16 +99,48 @@ export default function CashVouchersView() {
   const vouchers = data?.vouchers ?? [];
   const shown = vouchers.filter((voucher) => inRange(range, voucher.createdAt));
   const isOut = kind === 'chi';
+  // The account pickers only apply to bank transfers; cash vouchers leave them empty.
+  const isTransfer = form.paymentMethod === BANK_TRANSFER;
   const set = (field: keyof FormState) => (value: string) => setForm((current) => ({ ...current, [field]: value }));
+
+  // left is null when the user can edit at any time, otherwise the ms left in the 12-hour window.
+  const editInfo = (voucher: CashVoucher): { can: boolean; left: number | null } => {
+    if (data?.editAnytime) return { can: true, left: null };
+    if (!data || voucher.createdById !== data.ownerKey) return { can: false, left: null };
+    const left = editDeadline(voucher.createdAt) - now;
+    return { can: left > 0, left };
+  };
+  const editingLeft = editing ? editInfo(editing).left : null;
 
   const isDirty = Object.values(form).some((value) => value.trim());
   const openCreate = (next: Kind) => {
-    if (next !== kind) setForm(EMPTY_FORM);
+    if (next !== kind || editing) setForm(EMPTY_FORM);
+    setEditing(null);
     setKind(next);
     setFormError('');
     setNotice('');
     dialog.current?.showModal();
     requestAnimationFrame(() => formRef.current?.querySelector<HTMLInputElement>('input[name=customerName]')?.focus());
+  };
+
+  const openEdit = (voucher: CashVoucher) => {
+    setEditing(voucher);
+    setKind(voucher.kind);
+    setForm({
+      customerName: voucher.customerName,
+      address: voucher.address,
+      phone: voucher.phone,
+      orderCode: voucher.orderCode,
+      amount: Number(voucher.amount).toLocaleString('vi-VN'),
+      paymentMethod: voucher.paymentMethod,
+      sourceAccount: voucher.sourceAccount,
+      targetAccount: voucher.targetAccount,
+      companyBankAccount: voucher.companyBankAccount,
+      description: voucher.description,
+    });
+    setFormError('');
+    setNotice('');
+    dialog.current?.showModal();
   };
 
   const submit = async (event: React.FormEvent) => {
@@ -106,22 +153,26 @@ export default function CashVouchersView() {
       return;
     }
     if (!form.paymentMethod) return setFormError('Vui lòng chọn phương thức thanh toán.');
-    if (!form.companyBankAccount) return setFormError('Vui lòng chọn tài khoản ngân hàng Công ty.');
+    if (isTransfer && !form.companyBankAccount) return setFormError('Vui lòng chọn tài khoản ngân hàng Công ty.');
 
     setSaving(true);
     try {
-      const response = await fetch('/api/cash-vouchers', {
-        method: 'POST',
+      const response = await fetch(editing ? `/api/cash-vouchers/${encodeURIComponent(editing.id)}` : '/api/cash-vouchers', {
+        method: editing ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...form, kind, amount: form.amount.replace(/\D/g, '') }),
       });
       const payload = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(payload.message || 'Không lưu được phiếu.');
       const voucher = payload.voucher as CashVoucher;
-      setData((current) => (current ? { ...current, vouchers: [voucher, ...current.vouchers] } : current));
+      setData((current) => (current ? {
+        ...current,
+        vouchers: editing ? current.vouchers.map((item) => (item.id === voucher.id ? voucher : item)) : [voucher, ...current.vouchers],
+      } : current));
       dialog.current?.close();
       setForm(EMPTY_FORM);
-      setNotice(`Đã lưu phiếu ${voucher.kind === 'chi' ? 'chi' : 'thu'} ${voucher.code} · ${formatMoney(voucher.amount)} đ.`);
+      setEditing(null);
+      setNotice(`${editing ? 'Đã cập nhật' : 'Đã lưu'} phiếu ${voucher.kind === 'chi' ? 'chi' : 'thu'} ${voucher.code} · ${formatMoney(voucher.amount)} đ.`);
     } catch (problem) {
       setFormError(problem instanceof Error ? problem.message : 'Không lưu được phiếu.');
     } finally {
@@ -188,7 +239,9 @@ export default function CashVouchersView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((item) => (
+                  {shown.map((item) => {
+                    const edit = editInfo(item);
+                    return (
                     <tr key={item.id}>
                       <td><b>{item.code}</b></td>
                       <td>{formatDay(item.createdAt)}</td>
@@ -202,6 +255,18 @@ export default function CashVouchersView() {
                           <button type="button" className="cf-detail-button" onClick={() => showDetail(item)} aria-label={`Xem chi tiết phiếu ${item.code}`}>
                             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 12S6 5 12 5s9.5 7 9.5 7-3.5 7-9.5 7-9.5-7-9.5-7Z" /><circle cx="12" cy="12" r="3" /></svg>Chi tiết
                           </button>
+                          {edit.can ? (
+                            <button
+                              type="button"
+                              className="cf-edit-button"
+                              onClick={() => openEdit(item)}
+                              aria-label={`Sửa phiếu ${item.code}${edit.left !== null ? `, ${formatLeft(edit.left).toLowerCase()} để sửa` : ''}`}
+                              title={edit.left !== null ? `Sửa phiếu · ${formatLeft(edit.left)} để sửa` : 'Sửa phiếu'}
+                            >
+                              <Icon name="pencil" size={16} />
+                              {edit.left !== null ? <span>{formatLeft(edit.left)}</span> : null}
+                            </button>
+                          ) : null}
                           {data.canDelete ? (
                             <button type="button" className="cf-delete-button" onClick={() => remove(item)} aria-label={`Xóa phiếu ${item.code}`} title="Xóa phiếu">
                               <Icon name="trash" size={16} />
@@ -210,7 +275,8 @@ export default function CashVouchersView() {
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -223,8 +289,9 @@ export default function CashVouchersView() {
           <div className="cf-dialog-head">
             <span className="cf-action-icon">{isOut ? <ArrowOut /> : <ArrowIn />}</span>
             <div>
-              <h2 id="cf-form-title">{isOut ? 'Tạo phiếu chi tiền' : 'Tạo phiếu thu tiền'}</h2>
+              <h2 id="cf-form-title">{editing ? `Sửa phiếu ${editing.code}` : isOut ? 'Tạo phiếu chi tiền' : 'Tạo phiếu thu tiền'}</h2>
               <p>{isOut ? 'Ghi nhận khoản tiền ra' : 'Ghi nhận khoản tiền vào'}</p>
+              {editingLeft !== null ? <p className="cf-edit-left">{editingLeft > 0 ? `${formatLeft(editingLeft)} để sửa phiếu này` : 'Đã hết thời hạn 12 giờ để sửa phiếu này'}</p> : null}
             </div>
             <button className="cf-dialog-close" type="button" onClick={() => dialog.current?.close()} aria-label="Đóng">×</button>
           </div>
@@ -270,13 +337,17 @@ export default function CashVouchersView() {
               <div className="cf-method-options">
                 {(data?.paymentMethods ?? []).map((method) => (
                   <label key={method} className={`cf-method${method === 'Chuyển khoản' ? ' is-bank' : ''}`}>
-                    <input type="radio" name="paymentMethod" value={method} checked={form.paymentMethod === method} onChange={() => set('paymentMethod')(method)} />
+                    <input type="radio" name="paymentMethod" value={method} checked={form.paymentMethod === method} onChange={() => setForm((current) => (method === BANK_TRANSFER
+                      ? { ...current, paymentMethod: method }
+                      : { ...current, paymentMethod: method, sourceAccount: '', targetAccount: '', companyBankAccount: '' }))} />
                     <span>{method}</span>
                     <svg className="cf-method-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                   </label>
                 ))}
               </div>
             </fieldset>
+            {isTransfer ? (
+            <>
             <div className="cf-field">
               <span id="cf-source-label">Tài khoản ghi có</span>
               <AccountPicker accounts={pickers.source} value={form.sourceAccount} onChange={set('sourceAccount')} placeholder="Chọn tài khoản ghi có" labelId="cf-source-label" />
@@ -289,13 +360,15 @@ export default function CashVouchersView() {
               <span><span id="cf-company-label">Tài khoản ngân hàng Công ty</span> <em>*</em></span>
               <AccountPicker accounts={pickers.company} value={form.companyBankAccount} onChange={set('companyBankAccount')} placeholder="Chọn tài khoản ngân hàng Công ty" labelId="cf-company-label" />
             </div>
+            </>
+            ) : null}
             <label className="cf-field is-wide"><span>Diễn giải <em>*</em></span><textarea name="description" maxLength={1000} placeholder={isOut ? 'Nội dung chi tiền' : 'Nội dung thu tiền'} value={form.description} onChange={(event) => set('description')(event.target.value)} /></label>
           </div>
 
           {formError ? <p className="cf-error" role="alert">{formError}</p> : null}
           <div className="cf-dialog-actions">
             <button className="cf-cancel" type="button" onClick={() => dialog.current?.close()}>Hủy</button>
-            <button className="cf-save" type="submit" disabled={saving}>{saving ? 'Đang lưu...' : isOut ? 'Lưu phiếu chi' : 'Lưu phiếu thu'}</button>
+            <button className="cf-save" type="submit" disabled={saving}>{saving ? 'Đang lưu...' : editing ? 'Lưu thay đổi' : isOut ? 'Lưu phiếu chi' : 'Lưu phiếu thu'}</button>
           </div>
         </form>
       </dialog>

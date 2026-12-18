@@ -4,7 +4,7 @@ import { SESSION_COOKIE } from '@/lib/session-cookie';
 
 export { SESSION_COOKIE, sessionCookieOptions } from '@/lib/session-cookie';
 
-export type Role = 'CEO' | 'MANAGER' | 'SALE';
+export type Role = 'CEO' | 'MANAGER' | 'SALE' | 'CHIEF_ACCOUNTANT' | 'ACCOUNTANT';
 
 export type SessionUser = {
   email: string;
@@ -23,6 +23,8 @@ export const ROLE_LABELS: Record<Role, string> = {
   CEO: 'CEO',
   MANAGER: 'Quản lý',
   SALE: 'Sale',
+  CHIEF_ACCOUNTANT: 'Kế toán trưởng',
+  ACCOUNTANT: 'Kế toán viên',
 };
 
 export function getRoleLabel(role: Role) {
@@ -73,7 +75,7 @@ export function getSession(cookies: RequestCookies | { get: (name: string) => { 
 
 export function canAccessModule(role: Role, module: string) {
   const accessMap: Record<string, Role[]> = {
-    dashboard: ['CEO', 'MANAGER', 'SALE'],
+    dashboard: ['CEO', 'MANAGER', 'SALE', 'CHIEF_ACCOUNTANT', 'ACCOUNTANT'],
     'admin-users': ['CEO', 'MANAGER'],
     'ai-brain': ['CEO', 'MANAGER'],
     'ai-chat': ['CEO', 'MANAGER'],

@@ -6,6 +6,7 @@ import {
   ACCOUNT_LISTS,
   VoucherInputError,
   canDeleteVouchers,
+  canEditAnytime,
   nextVoucherCode,
   validateVoucher,
   voucherCodePrefix,
@@ -20,7 +21,7 @@ export async function GET() {
     orderBy: [{ createdAt: 'desc' }, { code: 'desc' }],
   });
 
-  return NextResponse.json({ vouchers, canDelete: canDeleteVouchers(session.role), ...ACCOUNT_LISTS }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ vouchers, canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...ACCOUNT_LISTS }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {

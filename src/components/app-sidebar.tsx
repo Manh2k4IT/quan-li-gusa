@@ -11,7 +11,7 @@ import { setSidebarCollapsed, useSidebarCollapsed } from '@/lib/sidebar-collapse
 
 export type SidebarUser = {
   name: string;
-  role: 'CEO' | 'MANAGER' | 'SALE';
+  role: 'CEO' | 'MANAGER' | 'SALE' | 'CHIEF_ACCOUNTANT' | 'ACCOUNTANT';
   roleLabel: string;
   avatar?: string | null;
 };
@@ -39,13 +39,18 @@ const AI_SECTION: NavSection = {
   ],
 };
 
-// Sale only gets these pages; src/lib/sale-access.ts keeps them out of every other page.
+// Sale and Kế toán viên only get these pages; src/lib/sale-access.ts keeps them out of every other page.
+const DASHBOARD_SECTION: NavSection = { title: 'Tổng quan', items: [{ href: '/', label: 'Dashboard điều hành', icon: 'dashboard' }] };
+
 const SALE_SECTIONS: NavSection[] = [
-  { title: 'Tổng quan', items: [{ href: '/', label: 'Dashboard điều hành', icon: 'dashboard' }] },
+  DASHBOARD_SECTION,
   { title: 'Khách hàng', items: [{ href: '/customers', label: 'Danh sách khách hàng', icon: 'users' }] },
   CASH_FLOW_SECTION,
   AI_SECTION,
 ];
+
+// Kế toán trưởng: dashboard, cash flow and AI.
+const CHIEF_ACCOUNTANT_SECTIONS: NavSection[] = [DASHBOARD_SECTION, CASH_FLOW_SECTION, AI_SECTION];
 
 const MANAGEMENT_SECTIONS: NavSection[] = [
   {
@@ -81,7 +86,9 @@ const MANAGEMENT_SECTIONS: NavSection[] = [
 ];
 
 export function getNavSections(role: SidebarUser['role'] | undefined): NavSection[] {
-  return role === 'SALE' ? SALE_SECTIONS : MANAGEMENT_SECTIONS;
+  if (role === 'SALE' || role === 'ACCOUNTANT') return SALE_SECTIONS;
+  if (role === 'CHIEF_ACCOUNTANT') return CHIEF_ACCOUNTANT_SECTIONS;
+  return MANAGEMENT_SECTIONS;
 }
 
 function isPathActive(pathname: string, href: string) {

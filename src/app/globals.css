@@ -4582,6 +4582,8 @@ textarea {
 
 .users-avatar-ceo { background: linear-gradient(135deg, #a78bfa, #6d28d9); }
 .users-avatar-manager { background: linear-gradient(135deg, #22d3ee, #6366f1); }
+.users-avatar-chief_accountant { background: linear-gradient(135deg, #fbbf24, #b45309); }
+.users-avatar-accountant { background: linear-gradient(135deg, #f9a8d4, #be185d); }
 
 .users-self {
   padding: 1px 7px;
@@ -8634,6 +8636,7 @@ body {
 .cf-row-buttons { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 
 .cf-detail-button,
+.cf-edit-button,
 .cf-delete-button {
   display: inline-flex;
   align-items: center;
@@ -8653,6 +8656,9 @@ body {
 .cf-detail-button svg { width: 16px; height: 16px; }
 .cf-delete-button { padding: 6px 8px; color: var(--cf-out, #be123c); background: rgba(251, 113, 133, 0.08); }
 .cf-delete-button:hover { border-color: #fb7185; background: rgba(251, 113, 133, 0.16); }
+.cf-edit-button { padding: 6px 8px; color: #b45309; background: rgba(251, 191, 36, 0.1); font-variant-numeric: tabular-nums; }
+.cf-edit-button:hover { border-color: #f59e0b; background: rgba(251, 191, 36, 0.2); }
+.cf-edit-left { margin: 2px 0 0; color: #b45309; font-size: 0.85rem; font-weight: 600; }
 
 .cf-bank { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .cf-account { display: flex; align-items: center; gap: 10px; }
@@ -9824,6 +9830,8 @@ body { background: var(--bg); }
 .ul-role-ceo { color: #6d28d9; font-weight: 600; }
 .ul-role-manager { color: #0e7490; font-weight: 600; }
 .ul-role-sale { color: #15803d; font-weight: 600; }
+.ul-role-chief_accountant { color: #b45309; font-weight: 600; }
+.ul-role-accountant { color: #be185d; font-weight: 600; }
 .ul-actions { display: flex; align-items: center; justify-content: center; gap: 10px; }
 .ul-actions form { margin: 0; }
 .ul-link { padding: 4px 6px; border: none; background: none; color: var(--primary); font: inherit; font-weight: 600; cursor: pointer; }
@@ -10193,4 +10201,45 @@ body { background: var(--bg); }
 .cf-detail-kind,
 .cf-detail-amount em {
   border-radius: 3px;
+}
+
+/* Christmas decorations (src/components/christmas-decor.tsx): shown 1–25 December only. */
+.xmas { position: fixed; inset: 0; z-index: 9999; pointer-events: none; overflow: hidden; }
+.xmas-lights {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-around;
+  height: 18px;
+  border-top: 2px solid #14532d;
+}
+.xmas-bulb {
+  position: relative;
+  width: 8px;
+  height: 12px;
+  margin-top: 3px;
+  border-radius: 50% 50% 45% 45%;
+  animation: xmas-twinkle 1.6s ease-in-out infinite;
+}
+.xmas-bulb::before { content: ''; position: absolute; top: -4px; left: 2px; width: 4px; height: 4px; border-radius: 1px; background: #4b5563; }
+.xmas-bulb:nth-child(even) { margin-top: 6px; }
+.xmas-bulb.is-0 { background: #ef4444; box-shadow: 0 2px 10px #ef4444; }
+.xmas-bulb.is-1 { background: #facc15; box-shadow: 0 2px 10px #facc15; animation-delay: 0.4s; }
+.xmas-bulb.is-2 { background: #22c55e; box-shadow: 0 2px 10px #22c55e; animation-delay: 0.8s; }
+.xmas-bulb.is-3 { background: #3b82f6; box-shadow: 0 2px 10px #3b82f6; animation-delay: 1.2s; }
+.xmas-flake {
+  position: absolute;
+  top: -12px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 4px rgba(148, 163, 184, 0.9);
+  animation: xmas-fall linear infinite;
+}
+@keyframes xmas-twinkle { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; box-shadow: none; } }
+@keyframes xmas-fall { to { transform: translate(var(--xmas-drift, 0), 105vh); } }
+@media (prefers-reduced-motion: reduce) {
+  .xmas-snow { display: none; }
+  .xmas-bulb { animation: none; }
 }
