@@ -9849,6 +9849,8 @@ body { background: var(--bg); }
 }
 .ul-icon-btn:hover:not(:disabled) { border-color: #f5c2c4; background: #fdf0f0; color: var(--danger); }
 .ul-icon-btn:disabled { opacity: 0.35; cursor: not-allowed; }
+.ul-edit-btn:hover:not(:disabled) { border-color: #bfdbfe; background: #eff6ff; color: var(--primary); }
+.ul-error { margin: 0; padding: 8px 10px; border-radius: 4px; background: #fdf0f0; color: var(--danger); font-size: 0.84rem; }
 .ul-empty { padding: 40px 16px; color: var(--muted); text-align: center; }
 .ul-foot { padding: 10px 16px; border-top: 1px solid var(--line); color: #495057; font-size: 0.84rem; }
 

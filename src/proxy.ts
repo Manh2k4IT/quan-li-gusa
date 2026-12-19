@@ -16,16 +16,17 @@ function readSession(value: string | undefined): CookieSession | null {
   }
 }
 
-// The cookie holds the role from login time; re-read it from the database so a role
-// changed in Quản lý người dùng takes effect without logging out and back in.
+// The cookie holds the account as it was at login; re-read it from the database so a role,
+// name or email changed in Quản lý người dùng takes effect without logging out and back in.
+// Look up by id first so the session survives an email change.
 async function refreshSession(user: CookieSession) {
   try {
-    const dbUser = await prisma.user.findUnique({
-      where: { email: user.email!.trim().toLowerCase() },
-      select: { id: true, name: true, role: true },
-    });
-    if (!dbUser || (dbUser.role === user.role && dbUser.name === user.name)) return null;
-    return { ...user, id: dbUser.id, name: dbUser.name, role: dbUser.role };
+    const select = { id: true, email: true, name: true, role: true } as const;
+    const dbUser = (user.id ? await prisma.user.findUnique({ where: { id: user.id }, select }) : null)
+      ?? await prisma.user.findUnique({ where: { email: user.email!.trim().toLowerCase() }, select });
+    if (!dbUser) return null;
+    if (dbUser.id === user.id && dbUser.email === user.email && dbUser.role === user.role && dbUser.name === user.name) return null;
+    return { ...user, id: dbUser.id, email: dbUser.email, name: dbUser.name, role: dbUser.role };
   } catch {
     return null;
   }

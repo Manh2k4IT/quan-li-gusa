@@ -38,7 +38,11 @@ export async function validateCredentials(email: string, password: string) {
     where: { email: normalizedEmail },
   });
 
-  if (seededUser && seededUser.password === password) {
+  // A built-in account's code password works only until an admin sets another one in the database.
+  const seededPasswordValid = seededUser && seededUser.password === password
+    && (!dbUser || dbUser.password === seededUser.password || dbUser.password === 'gusa123');
+
+  if (seededUser && seededPasswordValid) {
     return {
       id: dbUser?.id ?? normalizedEmail,
       email: normalizedEmail,

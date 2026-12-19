@@ -11,6 +11,7 @@ import PasswordToggle from '@/components/password-toggle';
 import AvatarPicker from '@/components/avatar-picker';
 import { Icon } from '@/components/icons';
 import UserCreateDialog from '@/components/user-create-dialog';
+import UserEditDialog from '@/components/user-edit-dialog';
 
 const ROLE_OPTIONS = [
   { value: 'CEO', label: 'CEO' },
@@ -92,6 +93,65 @@ async function updateUserRole(formData: FormData) {
   });
 
   revalidatePath('/admin/users');
+}
+
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+async function editUser(formData: FormData): Promise<{ error?: string }> {
+  'use server';
+
+  const session = getSession(await cookies());
+
+  if (!session || (session.role !== 'CEO' && session.role !== 'MANAGER')) {
+    return { error: 'Bạn không có quyền sửa người dùng.' };
+  }
+
+  const userId = String(formData.get('userId') ?? '').trim();
+  const targetUser = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+
+  if (!targetUser) {
+    return { error: 'Không tìm thấy người dùng này.' };
+  }
+
+  const name = String(formData.get('name') ?? '').trim();
+  const email = String(formData.get('email') ?? '').trim().toLowerCase();
+  const password = String(formData.get('password') ?? '').trim();
+  const roleValue = String(formData.get('role') ?? targetUser.role);
+  const role: RoleValue = isRoleValue(roleValue) ? roleValue : targetUser.role;
+  const categoryValue = String(formData.get('category') ?? targetUser.category);
+  const category = CATEGORY_OPTIONS.includes(categoryValue) ? categoryValue : 'Chưa phân loại';
+
+  if (!name) return { error: 'Vui lòng nhập họ tên.' };
+  if (!EMAIL_PATTERN.test(email)) return { error: 'Email không hợp lệ.' };
+
+  if (email !== targetUser.email.toLowerCase()) {
+    const taken = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+    if (taken) return { error: 'Email này đã được dùng cho tài khoản khác.' };
+  }
+
+  await prisma.user.update({
+    where: { id: userId },
+    data: { name, email, role, category, ...(password ? { password } : {}) },
+  });
+
+  const changes = [
+    name !== targetUser.name ? `tên → ${name}` : '',
+    email !== targetUser.email.toLowerCase() ? `email → ${email}` : '',
+    role !== targetUser.role ? `vai trò → ${role}` : '',
+    category !== targetUser.category ? `phân loại → ${category}` : '',
+    password ? 'đổi mật khẩu' : '',
+  ].filter(Boolean);
+
+  await recordActivity({
+    userEmail: session.email,
+    action: 'updated_user',
+    entityType: 'user',
+    entityId: userId,
+    details: `${targetUser.name} (${targetUser.email}): ${changes.join(', ') || 'không đổi'}`,
+  });
+
+  revalidatePath('/admin/users');
+  return {};
 }
 
 async function createUser(formData: FormData) {
@@ -339,6 +399,7 @@ export default async function AdminUsersPage({ searchParams }: { searchParams: P
                       <td className="ul-date">{user.createdAt}</td>
                       <td className="ul-col-actions">
                         <div className="ul-actions">
+                          <UserEditDialog user={user} action={editUser} roles={[...ROLE_OPTIONS]} categories={CATEGORY_OPTIONS} />
                           <form id={formId} action={updateUserRole}>
                             <input type="hidden" name="userId" value={user.id} />
                             <FormSubmitButton className="ul-link" pendingLabel="Đang lưu...">Lưu</FormSubmitButton>
