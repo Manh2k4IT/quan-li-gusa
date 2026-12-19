@@ -42,8 +42,9 @@ export async function validateCredentials(email: string, password: string) {
     return {
       id: dbUser?.id ?? normalizedEmail,
       email: normalizedEmail,
-      name: seededUser.name,
-      role: seededUser.role,
+      // The database wins once an admin has edited this account (e.g. changed its role).
+      name: dbUser?.name ?? seededUser.name,
+      role: dbUser?.role ?? seededUser.role,
     } satisfies SessionUser;
   }
 
