@@ -111,7 +111,8 @@ export default function AccountPicker({ accounts, value, onChange, placeholder, 
     } else if (event.key === 'Tab') setOpen(false);
   };
 
-  const selected = accounts.find((account) => account.value === value);
+  // A saved account this user can no longer pick is still shown.
+  const selected = accounts.find((account) => account.value === value) ?? (value ? parseAccount(value) : undefined);
 
   return (
     <div ref={root} className={`cf-picker${upward ? ' is-up' : ''}${alignRight ? ' is-right' : ''}`}>

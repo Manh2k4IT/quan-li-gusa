@@ -11,9 +11,20 @@ export const MAX_AMOUNT = 100_000_000_000;
 export const BANK_TRANSFER = 'Chuyển khoản';
 export const PAYMENT_METHODS = ['Tiền mặt', BANK_TRANSFER];
 
+// Cash accounts are the 111x ones. A receipt puts cash into its target account, a payment takes it from its source account.
+export const isCashAccount = (value: string) => value.startsWith('111');
+export const cashAccountField = (kind: CashVoucherKind) => (kind === 'chi' ? 'sourceAccount' as const : 'targetAccount' as const);
+
+// 1111.01 used to be named "Chi nhánh 01"; vouchers saved before the rename still hold the old value.
+const RENAMED_ACCOUNTS: Record<string, string> = {
+  '1111.01 - Chi nhánh 01': '1111.01 - Văn phòng',
+  '1111.01 - Tiền Việt Nam - Chi nhánh 01': '1111.01 - Tiền Việt Nam - Văn phòng',
+};
+export const currentAccount = (value: string) => RENAMED_ACCOUNTS[value] ?? value;
+
 // Tài khoản nguồn của phiếu chi: chi tiền mặt (111x) và chi chuyển khoản (112x). Giá trị lưu là "số - tên".
 export const SOURCE_ACCOUNTS: PickerAccount[] = [
-  { group: 'Chi tiền mặt', icon: 'cash', code: '1111.01', label: 'Tiền Việt Nam - Chi nhánh 01', name: 'Chi nhánh 01', note: 'Tiền Việt Nam' },
+  { group: 'Chi tiền mặt', icon: 'cash', code: '1111.01', label: 'Tiền Việt Nam - Văn phòng', name: 'Văn phòng', note: 'Tiền Việt Nam' },
   { group: 'Chi tiền mặt', icon: 'cash', code: '1111.02', label: 'Tiền Việt Nam - Kho vải Quận 4', name: 'Kho vải Quận 4', note: 'Tiền Việt Nam' },
   { group: 'Chi tiền mặt', icon: 'cash', code: '1111.03', label: 'Tiền Việt Nam - Thời Trang Q4', name: 'Thời Trang Q4', note: 'Tiền Việt Nam' },
   { group: 'Chi tiền mặt', icon: 'cash', code: '1111.04', label: 'Tiền Việt Nam - Kho vải Bến Thành', name: 'Kho vải Bến Thành', note: 'Tiền Việt Nam' },
@@ -36,7 +47,7 @@ export const SOURCE_ACCOUNTS: PickerAccount[] = [
 
 // Tài khoản đích của phiếu thu: tiền mặt (111x) và ngân hàng (112x).
 export const TARGET_ACCOUNTS = [
-  '1111.01 - Chi nhánh 01',
+  '1111.01 - Văn phòng',
   '1111.02 - Kho vải Quận 4',
   '1111.03 - Thời Trang Q4',
   '1111.04 - Kho vải Bến Thành',
@@ -189,6 +200,35 @@ export const ACCOUNT_LISTS = {
   companyBankAccounts: COMPANY_BANK_ACCOUNTS,
 };
 
+// Someone assigned to a store (Phân loại in Quản lý người dùng) uses only that store's cash account.
+// "Tổng điều hành" and "Chưa phân loại" are not tied to a store and use them all.
+const CATEGORY_CASH_CODES: Record<string, string> = {
+  'Kho vải Quận 4': '1111.02',
+  'Thời trang Quận 4': '1111.03',
+  'Kho vải Bến Thành': '1111.04',
+};
+export const cashCodeOfCategory = (category?: string | null) => CATEGORY_CASH_CODES[category ?? ''] ?? null;
+
+// Bank and other non-cash accounts are never restricted.
+const mayUseAccount = (value: string, cashCode: string | null) => !cashCode || !isCashAccount(value) || value.split(' - ')[0] === cashCode;
+
+export const accountListsFor = (cashCode: string | null) => ({
+  ...ACCOUNT_LISTS,
+  sourceAccounts: SOURCE_ACCOUNTS.filter((account) => mayUseAccount(account.value, cashCode)),
+  targetAccounts: TARGET_ACCOUNTS.filter((value) => mayUseAccount(value, cashCode)),
+});
+
+type VoucherAccounts = { sourceAccount: string; targetAccount: string };
+
+// When editing, an account the voucher already had may stay even if it belongs to another store.
+export function assertCashAccess(fields: VoucherAccounts, cashCode: string | null, saved?: VoucherAccounts) {
+  for (const field of ['sourceAccount', 'targetAccount'] as const) {
+    if (!mayUseAccount(fields[field], cashCode) && fields[field] !== currentAccount(saved?.[field] ?? '')) {
+      fail('Bạn chỉ được dùng tài khoản tiền mặt của nơi mình được gán.');
+    }
+  }
+}
+
 // Every role sees every voucher; only the CEO and Kế toán trưởng can delete one.
 export const canDeleteVouchers = (role: Role) => role === 'CEO' || role === 'CHIEF_ACCOUNTANT';
 export const voucherOwnerKey = (session: SessionUser) => session.id || session.email;
@@ -226,14 +266,18 @@ export function validateVoucher(payload: Record<string, unknown>) {
   if (!Number.isFinite(amount) || amount <= 0 || amount > MAX_AMOUNT) fail('Số tiền phải lớn hơn 0.');
   const paymentMethod = text(payload.paymentMethod, 40);
   if (!PAYMENT_METHODS.includes(paymentMethod)) fail('Vui lòng chọn phương thức thanh toán.');
-  // Cash vouchers carry no accounts: the form shows them only for bank transfers.
+  // Cash vouchers carry only the cash account (111x) the money went into or came out of.
   if (paymentMethod !== BANK_TRANSFER) {
-    return { kind, customerName, address, phone, orderCode, amount, paymentMethod, description, sourceAccount: '', targetAccount: '', companyBankAccount: '' };
+    const field = cashAccountField(kind);
+    const cashAccount = currentAccount(text(payload[field], 120));
+    const allowed = kind === 'chi' ? SOURCE_ACCOUNTS.map((account) => account.value) : TARGET_ACCOUNTS;
+    if (cashAccount && !(isCashAccount(cashAccount) && allowed.includes(cashAccount))) fail('Tài khoản tiền mặt không có trong danh sách.');
+    return { kind, customerName, address, phone, orderCode, amount, paymentMethod, description, sourceAccount: '', targetAccount: '', companyBankAccount: '', [field]: cashAccount };
   }
-  const sourceAccount = text(payload.sourceAccount, 120);
+  const sourceAccount = currentAccount(text(payload.sourceAccount, 120));
   const allowedSources = (kind === 'thu' ? RECEIPT_SOURCE_ACCOUNTS : SOURCE_ACCOUNTS).map((account) => account.value);
   if (sourceAccount && !allowedSources.includes(sourceAccount)) fail('Tài khoản ghi có không có trong danh sách.');
-  const targetAccount = text(payload.targetAccount, 120);
+  const targetAccount = currentAccount(text(payload.targetAccount, 120));
   const allowedTargets = kind === 'chi' ? PAYMENT_TARGET_ACCOUNTS.map((account) => account.value) : TARGET_ACCOUNTS;
   if (targetAccount && !allowedTargets.includes(targetAccount)) fail('Tài khoản ghi nợ không có trong danh sách.');
   const companyBankAccount = text(payload.companyBankAccount, 150) || fail('Vui lòng chọn tài khoản ngân hàng Công ty.');

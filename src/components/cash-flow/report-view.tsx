@@ -3,19 +3,28 @@
 import { useMemo, useState } from 'react';
 import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
 import { CashFlowHeader, DateRangeFilter, dayKey, formatDay, formatMoney, rangeOf, useCashVouchers, type CashVoucher, type DateRange } from '@/components/cash-flow/shared';
+import { cashAccountField, isCashAccount } from '@/lib/cash-vouchers';
 
-// The voucher's bank account: the company account, else a 112x account in source / target.
+// The voucher's cash account, or its bank account: the company account, else a 112x account in source / target.
 function BankAccount({ voucher }: { voucher: CashVoucher }) {
-  if (isCash(voucher)) return <span className="cf-bank"><span className="cf-code">TM</span>Tiền mặt</span>;
+  if (isCash(voucher)) {
+    const [cashCode, ...name] = cashAccountOf(voucher).split(' - ');
+    return <span className="cf-bank"><span className="cf-code">{cashCode || 'TM'}</span>{name.at(-1) || 'Tiền mặt'}</span>;
+  }
   const account = voucher.companyBankAccount || [voucher.targetAccount, voucher.sourceAccount].find((value) => String(value || '').startsWith('112')) || '';
   if (!account) return <>—</>;
   const [code, ...rest] = account.split(' - ');
   return <span className="cf-bank"><span className="cf-code">{code}</span>{rest.join(' - ')}</span>;
 }
 
-// Cash vouchers carry no accounts; the filter lists them as one "Tiền mặt" entry.
+// The filter lists all cash vouchers as one "Tiền mặt" entry; each cash account (111x) can also be picked on its own.
 const CASH = '__cash__';
 const isCash = (voucher: CashVoucher) => voucher.paymentMethod !== 'Chuyển khoản';
+// Empty when no cash account was picked. Older cash vouchers may hold other accounts too; those are ignored.
+const cashAccountOf = (voucher: CashVoucher) => {
+  const value = String(voucher[cashAccountField(voucher.kind)] || '');
+  return isCashAccount(value) ? value : '';
+};
 
 // "331.01 - Phải trả cho người bán - Chi nhánh 01" → "331.01".
 const codeOf = (value: string) => String(value || '').split(' - ')[0].trim();
@@ -41,7 +50,7 @@ export default function CashFlowReportView() {
   }, [data]);
   const accountCode = codeOf(account);
   const usesAccount = (voucher: CashVoucher) => !accountCode
-    || (account === CASH ? isCash(voucher) : !isCash(voucher) && [voucher.sourceAccount, voucher.targetAccount, voucher.companyBankAccount].some((value) => codeOf(value) === accountCode));
+    || (account === CASH ? isCash(voucher) : (isCash(voucher) ? [cashAccountOf(voucher)] : [voucher.sourceAccount, voucher.targetAccount, voucher.companyBankAccount]).some((value) => codeOf(value) === accountCode));
 
   const sorted = (data?.vouchers ?? []).slice().sort((first, second) => first.createdAt.localeCompare(second.createdAt) || first.code.localeCompare(second.code));
   const rows: { voucher: CashVoucher; balance: number }[] = [];

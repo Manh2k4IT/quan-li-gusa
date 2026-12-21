@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSession } from '@/lib/auth';
+import { assignedCashCode } from '@/lib/cash-voucher-access';
 import { prisma } from '@/lib/prisma';
-import { VoucherInputError, canDeleteVouchers, editBlockReason, validateVoucher } from '@/lib/cash-vouchers';
+import { VoucherInputError, assertCashAccess, canDeleteVouchers, editBlockReason, validateVoucher } from '@/lib/cash-vouchers';
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = getSession(await cookies());
@@ -15,10 +16,12 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   const blocked = editBlockReason(session, voucher);
   if (blocked) return NextResponse.json({ message: blocked }, { status: 403 });
 
+  const cashCode = await assignedCashCode(session);
   let fields;
   try {
     // A voucher keeps its kind: the number (PT-/PC-) depends on it.
     fields = validateVoucher({ ...(await request.json()), kind: voucher.kind });
+    assertCashAccess(fields, cashCode, voucher);
   } catch (error) {
     const message = error instanceof VoucherInputError ? error.message : 'Dữ liệu không hợp lệ.';
     return NextResponse.json({ message }, { status: 400 });

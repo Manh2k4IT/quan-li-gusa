@@ -15,7 +15,7 @@ import {
   type CashVoucher,
   type DateRange,
 } from '@/components/cash-flow/shared';
-import { BANK_TRANSFER, editDeadline } from '@/lib/cash-vouchers';
+import { BANK_TRANSFER, cashAccountField, currentAccount, editDeadline, isCashAccount } from '@/lib/cash-vouchers';
 
 type Kind = 'thu' | 'chi';
 type FormState = {
@@ -94,13 +94,17 @@ export default function CashVouchersView() {
     source: toPickerAccounts(kind === 'thu' ? data?.receiptSourceAccounts ?? [] : data?.sourceAccounts ?? []),
     target: toPickerAccounts(kind === 'thu' ? data?.targetAccounts ?? [] : data?.paymentTargetAccounts ?? []),
     company: toPickerAccounts(data?.companyBankAccounts ?? []),
+    cash: toPickerAccounts(kind === 'thu' ? data?.targetAccounts ?? [] : data?.sourceAccounts ?? [])
+      .filter((account) => isCashAccount(account.code))
+      .map((account) => ({ ...account, group: 'Tiền mặt' })),
   }), [data, kind]);
 
   const vouchers = data?.vouchers ?? [];
   const shown = vouchers.filter((voucher) => inRange(range, voucher.createdAt));
   const isOut = kind === 'chi';
-  // The account pickers only apply to bank transfers; cash vouchers leave them empty.
+  // Bank transfers use the three account pickers; cash vouchers only pick a cash account.
   const isTransfer = form.paymentMethod === BANK_TRANSFER;
+  const cashField = cashAccountField(kind);
   const set = (field: keyof FormState) => (value: string) => setForm((current) => ({ ...current, [field]: value }));
 
   // left is null when the user can edit at any time, otherwise the ms left in the 12-hour window.
@@ -133,8 +137,8 @@ export default function CashVouchersView() {
       orderCode: voucher.orderCode,
       amount: Number(voucher.amount).toLocaleString('vi-VN'),
       paymentMethod: voucher.paymentMethod,
-      sourceAccount: voucher.sourceAccount,
-      targetAccount: voucher.targetAccount,
+      sourceAccount: currentAccount(voucher.sourceAccount),
+      targetAccount: currentAccount(voucher.targetAccount),
       companyBankAccount: voucher.companyBankAccount,
       description: voucher.description,
     });
@@ -337,9 +341,7 @@ export default function CashVouchersView() {
               <div className="cf-method-options">
                 {(data?.paymentMethods ?? []).map((method) => (
                   <label key={method} className={`cf-method${method === 'Chuyển khoản' ? ' is-bank' : ''}`}>
-                    <input type="radio" name="paymentMethod" value={method} checked={form.paymentMethod === method} onChange={() => setForm((current) => (method === BANK_TRANSFER
-                      ? { ...current, paymentMethod: method }
-                      : { ...current, paymentMethod: method, sourceAccount: '', targetAccount: '', companyBankAccount: '' }))} />
+                    <input type="radio" name="paymentMethod" value={method} checked={form.paymentMethod === method} onChange={() => setForm((current) => ({ ...current, paymentMethod: method, sourceAccount: '', targetAccount: '', companyBankAccount: '' }))} />
                     <span>{method}</span>
                     <svg className="cf-method-check" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5" /></svg>
                   </label>
@@ -361,6 +363,11 @@ export default function CashVouchersView() {
               <AccountPicker accounts={pickers.company} value={form.companyBankAccount} onChange={set('companyBankAccount')} placeholder="Chọn tài khoản ngân hàng Công ty" labelId="cf-company-label" />
             </div>
             </>
+            ) : form.paymentMethod ? (
+            <div className="cf-field is-wide">
+              <span id="cf-cash-label">Tài khoản tiền mặt</span>
+              <AccountPicker accounts={pickers.cash} value={form[cashField]} onChange={set(cashField)} placeholder="Chọn tài khoản tiền mặt" labelId="cf-cash-label" />
+            </div>
             ) : null}
             <label className="cf-field is-wide"><span>Diễn giải <em>*</em></span><textarea name="description" maxLength={1000} placeholder={isOut ? 'Nội dung chi tiền' : 'Nội dung thu tiền'} value={form.description} onChange={(event) => set('description')(event.target.value)} /></label>
           </div>
