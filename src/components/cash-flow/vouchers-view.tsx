@@ -18,6 +18,9 @@ import {
 import { BANK_TRANSFER, cashAccountField, currentAccount, editDeadline, isCashAccount } from '@/lib/cash-vouchers';
 
 type Kind = 'thu' | 'chi';
+
+const PAGE_SIZE = 20;
+
 type FormState = {
   customerName: string;
   address: string;
@@ -72,6 +75,7 @@ const ArrowOut = () => <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 
 export default function CashVouchersView() {
   const { data, setData, error: loadError } = useCashVouchers();
   const [range, setRange] = useState<DateRange>(() => rangeOf('7'));
+  const [page, setPage] = useState(1);
   const [notice, setNotice] = useState('');
   const [kind, setKind] = useState<Kind>('thu');
   const [form, setForm] = useState<FormState>(EMPTY_FORM);
@@ -101,6 +105,10 @@ export default function CashVouchersView() {
 
   const vouchers = data?.vouchers ?? [];
   const shown = vouchers.filter((voucher) => inRange(range, voucher.createdAt));
+  const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
+  // Deleting the last voucher on the last page falls back to the page before it.
+  const currentPage = Math.min(page, pageCount);
+  const pageRows = shown.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
   const isOut = kind === 'chi';
   // Bank transfers use the three account pickers; cash vouchers only pick a cash account.
   const isTransfer = form.paymentMethod === BANK_TRANSFER;
@@ -173,6 +181,8 @@ export default function CashVouchersView() {
         ...current,
         vouchers: editing ? current.vouchers.map((item) => (item.id === voucher.id ? voucher : item)) : [voucher, ...current.vouchers],
       } : current));
+      // A new voucher goes to the top of the first page.
+      if (!editing) setPage(1);
       dialog.current?.close();
       setForm(EMPTY_FORM);
       setEditing(null);
@@ -224,7 +234,7 @@ export default function CashVouchersView() {
         <p className="cf-notice">{loadError || 'Đang tải phiếu...'}</p>
       ) : (
         <>
-          <DateRangeFilter range={range} onChange={setRange} count={shown.length} />
+          <DateRangeFilter range={range} onChange={(next) => { setRange(next); setPage(1); }} count={shown.length} />
           {!vouchers.length ? (
             <div className="cf-empty">
               <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18l-2-1.5-2 1.5-2-1.5-2 1.5-2-1.5L6 21Z" /><path d="M9.5 8h5M9.5 12h5M9.5 16h3" /></svg>
@@ -243,7 +253,7 @@ export default function CashVouchersView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {shown.map((item) => {
+                  {pageRows.map((item) => {
                     const edit = editInfo(item);
                     return (
                     <tr key={item.id}>
@@ -285,6 +295,13 @@ export default function CashVouchersView() {
               </table>
             </div>
           )}
+          {pageCount > 1 ? (
+            <nav className="cx-pagination" aria-label="Chuyển trang danh sách phiếu">
+              <button type="button" className="ghost-btn users-save" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>← Trước</button>
+              <span aria-live="polite">Trang {currentPage} / {pageCount}</span>
+              <button type="button" className="ghost-btn users-save" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Sau →</button>
+            </nav>
+          ) : null}
         </>
       )}
 
