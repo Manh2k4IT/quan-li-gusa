@@ -129,6 +129,26 @@ export function DateRangeFilter({ range, onChange, count, compact, children }: {
   );
 }
 
+const PAGE_SIZE = 20;
+
+// One page of a list. A page past the end (e.g. after deleting the last voucher on it) falls back to the last page.
+export function pageOf<T>(items: T[], page: number) {
+  const pageCount = Math.max(1, Math.ceil(items.length / PAGE_SIZE));
+  const current = Math.min(page, pageCount);
+  return { rows: items.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE), page: current, pageCount };
+}
+
+export function Pager({ page, pageCount, onChange }: { page: number; pageCount: number; onChange: (page: number) => void }) {
+  if (pageCount <= 1) return null;
+  return (
+    <nav className="cx-pagination" aria-label="Chuyển trang danh sách phiếu">
+      <button type="button" className="ghost-btn users-save" disabled={page <= 1} onClick={() => onChange(page - 1)}>← Trước</button>
+      <span aria-live="polite">Trang {page} / {pageCount}</span>
+      <button type="button" className="ghost-btn users-save" disabled={page >= pageCount} onClick={() => onChange(page + 1)}>Sau →</button>
+    </nav>
+  );
+}
+
 export function CashFlowHeader({ title, subtitle }: { title: string; subtitle: string }) {
   return (
     <header className="page-header">

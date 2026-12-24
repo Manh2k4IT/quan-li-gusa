@@ -7,9 +7,11 @@ import { Icon } from '@/components/icons';
 import {
   CashFlowHeader,
   DateRangeFilter,
+  Pager,
   formatDay,
   formatMoney,
   inRange,
+  pageOf,
   rangeOf,
   useCashVouchers,
   type CashVoucher,
@@ -18,9 +20,6 @@ import {
 import { BANK_TRANSFER, cashAccountField, currentAccount, editDeadline, isCashAccount } from '@/lib/cash-vouchers';
 
 type Kind = 'thu' | 'chi';
-
-const PAGE_SIZE = 20;
-
 type FormState = {
   customerName: string;
   address: string;
@@ -105,10 +104,7 @@ export default function CashVouchersView() {
 
   const vouchers = data?.vouchers ?? [];
   const shown = vouchers.filter((voucher) => inRange(range, voucher.createdAt));
-  const pageCount = Math.max(1, Math.ceil(shown.length / PAGE_SIZE));
-  // Deleting the last voucher on the last page falls back to the page before it.
-  const currentPage = Math.min(page, pageCount);
-  const pageRows = shown.slice((currentPage - 1) * PAGE_SIZE, currentPage * PAGE_SIZE);
+  const paged = pageOf(shown, page);
   const isOut = kind === 'chi';
   // Bank transfers use the three account pickers; cash vouchers only pick a cash account.
   const isTransfer = form.paymentMethod === BANK_TRANSFER;
@@ -253,7 +249,7 @@ export default function CashVouchersView() {
                   </tr>
                 </thead>
                 <tbody>
-                  {pageRows.map((item) => {
+                  {paged.rows.map((item) => {
                     const edit = editInfo(item);
                     return (
                     <tr key={item.id}>
@@ -295,13 +291,7 @@ export default function CashVouchersView() {
               </table>
             </div>
           )}
-          {pageCount > 1 ? (
-            <nav className="cx-pagination" aria-label="Chuyển trang danh sách phiếu">
-              <button type="button" className="ghost-btn users-save" disabled={currentPage <= 1} onClick={() => setPage(currentPage - 1)}>← Trước</button>
-              <span aria-live="polite">Trang {currentPage} / {pageCount}</span>
-              <button type="button" className="ghost-btn users-save" disabled={currentPage >= pageCount} onClick={() => setPage(currentPage + 1)}>Sau →</button>
-            </nav>
-          ) : null}
+          <Pager page={paged.page} pageCount={paged.pageCount} onChange={setPage} />
         </>
       )}
 
