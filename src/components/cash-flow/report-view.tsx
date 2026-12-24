@@ -63,6 +63,8 @@ export default function CashFlowReportView() {
   // Only the display order flips; each balance was already added up in time order.
   if (newestFirst) rows.reverse();
   const paged = pageOf(rows, page);
+  // Totals cover every filtered voucher, not just the page on screen.
+  const totalOf = (kind: CashVoucher['kind']) => rows.reduce((sum, { voucher }) => (voucher.kind === kind ? sum + voucher.amount : sum), 0);
 
   return (
     <main className="workspace-page cf-page">
@@ -110,6 +112,16 @@ export default function CashFlowReportView() {
               );
             })}
           </tbody>
+          {rows.length ? (
+            <tfoot>
+              <tr>
+                <th colSpan={3} scope="row">Tổng cộng ({rows.length} phiếu)</th>
+                <td className="cf-money is-in">{formatMoney(totalOf('thu'))}</td>
+                <td className="cf-money is-out">{formatMoney(totalOf('chi'))}</td>
+                <td colSpan={2} />
+              </tr>
+            </tfoot>
+          ) : null}
         </table>
       </div>
       <Pager page={paged.page} pageCount={paged.pageCount} onChange={setPage} />
