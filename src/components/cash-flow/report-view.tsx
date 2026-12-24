@@ -2,8 +2,7 @@
 
 import { useMemo, useState } from 'react';
 import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
-import { CashFlowHeader, DateRangeFilter, dayKey, formatDay, formatMoney, rangeOf, useCashVouchers, type CashVoucher, type DateRange } from '@/components/cash-flow/shared';
-import { cashAccountField, isCashAccount } from '@/lib/cash-vouchers';
+import { CashFlowHeader, DateRangeFilter, cashAccountOf, dayKey, formatDay, formatMoney, isCash, rangeOf, useCashVouchers, type CashVoucher, type DateRange } from '@/components/cash-flow/shared';
 
 // The voucher's cash account, or its bank account: the company account, else a 112x account in source / target.
 function BankAccount({ voucher }: { voucher: CashVoucher }) {
@@ -19,22 +18,17 @@ function BankAccount({ voucher }: { voucher: CashVoucher }) {
 
 // The filter lists all cash vouchers as one "Tiền mặt" entry; each cash account (111x) can also be picked on its own.
 const CASH = '__cash__';
-const isCash = (voucher: CashVoucher) => voucher.paymentMethod !== 'Chuyển khoản';
-// Empty when no cash account was picked. Older cash vouchers may hold other accounts too; those are ignored.
-const cashAccountOf = (voucher: CashVoucher) => {
-  const value = String(voucher[cashAccountField(voucher.kind)] || '');
-  return isCashAccount(value) ? value : '';
-};
 
 // "331.01 - Phải trả cho người bán - Chi nhánh 01" → "331.01".
 const codeOf = (value: string) => String(value || '').split(' - ')[0].trim();
 
-// Vouchers in time order with a running balance (receipts − payments).
+// Vouchers with a running balance (receipts − payments), newest first unless the user picks oldest first.
 // The balance always runs from the first voucher, so it stays right whatever range is shown.
 export default function CashFlowReportView() {
   const { data, error } = useCashVouchers();
   const [range, setRange] = useState<DateRange>(() => rangeOf('7'));
   const [account, setAccount] = useState('');
+  const [newestFirst, setNewestFirst] = useState(true);
 
   // Every account a voucher can use, once each by code: cash, bank, then the receipt / payment lists.
   const accounts = useMemo(() => {
@@ -62,12 +56,18 @@ export default function CashFlowReportView() {
     if ((range.from && day < range.from) || (range.to && day > range.to)) continue;
     rows.push({ voucher, balance });
   }
+  // Only the display order flips; each balance was already added up in time order.
+  if (newestFirst) rows.reverse();
 
   return (
     <main className="workspace-page cf-page">
-      <CashFlowHeader title="Báo cáo thu/chi" subtitle="Các phiếu theo thứ tự thời gian, số dư cộng dồn = tổng thu − tổng chi." />
+      <CashFlowHeader title="Báo cáo thu/chi" subtitle="Số dư cộng dồn theo thời gian = tổng thu − tổng chi." />
       {data ? (
-        <DateRangeFilter range={range} onChange={setRange}>
+        <DateRangeFilter range={range} onChange={setRange} compact>
+          <div className="cf-presets" role="group" aria-label="Sắp xếp theo thời gian">
+            <button type="button" className={newestFirst ? 'is-active' : ''} aria-pressed={newestFirst} onClick={() => setNewestFirst(true)}>Mới nhất</button>
+            <button type="button" className={newestFirst ? '' : 'is-active'} aria-pressed={!newestFirst} onClick={() => setNewestFirst(false)}>Cũ nhất</button>
+          </div>
           <div className="cf-account-filter">
             <span id="cf-report-account" className="sr-only">Lọc theo tài khoản</span>
             <AccountPicker accounts={accounts} value={account} onChange={setAccount} placeholder="Tất cả tài khoản" labelId="cf-report-account" alignRight />

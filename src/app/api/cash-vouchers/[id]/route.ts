@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSession } from '@/lib/auth';
-import { assignedCashCode } from '@/lib/cash-voucher-access';
+import { cashVoucherAccess } from '@/lib/cash-voucher-access';
 import { prisma } from '@/lib/prisma';
 import { VoucherInputError, assertCashAccess, canDeleteVouchers, editBlockReason, validateVoucher } from '@/lib/cash-vouchers';
 
@@ -10,13 +10,14 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
   const { id } = await params;
-  const voucher = await prisma.cashVoucher.findUnique({ where: { id } });
+  // A voucher this session cannot see is reported as missing.
+  const { cashCode, visible } = await cashVoucherAccess(session);
+  const voucher = await prisma.cashVoucher.findFirst({ where: { AND: [{ id }, visible] } });
   if (!voucher) return NextResponse.json({ message: 'Không tìm thấy phiếu này.' }, { status: 404 });
 
   const blocked = editBlockReason(session, voucher);
   if (blocked) return NextResponse.json({ message: blocked }, { status: 403 });
 
-  const cashCode = await assignedCashCode(session);
   let fields;
   try {
     // A voucher keeps its kind: the number (PT-/PC-) depends on it.
@@ -39,7 +40,8 @@ export async function DELETE(_request: Request, { params }: { params: Promise<{ 
   if (!canDeleteVouchers(session.role)) return NextResponse.json({ message: 'Chỉ CEO và Kế toán trưởng được xóa phiếu.' }, { status: 403 });
 
   const { id } = await params;
-  const { count } = await prisma.cashVoucher.deleteMany({ where: { id } });
+  const { visible } = await cashVoucherAccess(session);
+  const { count } = await prisma.cashVoucher.deleteMany({ where: { AND: [{ id }, visible] } });
   if (!count) return NextResponse.json({ message: 'Không tìm thấy phiếu này.' }, { status: 404 });
 
   return NextResponse.json({ deleted: id });

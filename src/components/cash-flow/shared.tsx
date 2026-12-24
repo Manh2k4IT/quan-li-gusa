@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { BANK_TRANSFER, cashAccountField, isCashAccount } from '@/lib/cash-vouchers';
 
 export type CashVoucher = {
   id: string;
@@ -35,6 +36,13 @@ export type CashVoucherPayload = {
   targetAccounts: string[];
   paymentTargetAccounts: ApiAccount[];
   companyBankAccounts: ApiAccount[];
+};
+
+export const isCash = (voucher: CashVoucher) => voucher.paymentMethod !== BANK_TRANSFER;
+// Empty when no cash account was picked. Older cash vouchers may hold other accounts too; those are ignored.
+export const cashAccountOf = (voucher: CashVoucher) => {
+  const value = String(voucher[cashAccountField(voucher.kind)] || '');
+  return isCashAccount(value) ? value : '';
 };
 
 export const formatMoney = (value: number) => Number(value || 0).toLocaleString('vi-VN');
@@ -93,7 +101,7 @@ function CalendarGlyph() {
   );
 }
 
-export function DateRangeFilter({ range, onChange, count, children }: { range: DateRange; onChange: (range: DateRange) => void; count?: number; children?: React.ReactNode }) {
+export function DateRangeFilter({ range, onChange, count, compact, children }: { range: DateRange; onChange: (range: DateRange) => void; count?: number; compact?: boolean; children?: React.ReactNode }) {
   // Picking a date by hand clears the preset; the start never goes past the end.
   const setDay = (field: 'from' | 'to', value: string) => {
     const next = { ...range, [field]: value, preset: '' };
@@ -102,7 +110,7 @@ export function DateRangeFilter({ range, onChange, count, children }: { range: D
   };
 
   return (
-    <div className="cf-filter">
+    <div className={`cf-filter${compact ? ' is-compact' : ''}`}>
       <div className="cf-presets" role="group" aria-label="Lọc nhanh">
         {PRESETS.map((preset) => (
           <button key={preset.key} type="button" className={range.preset === preset.key ? 'is-active' : ''} onClick={() => onChange(rangeOf(preset.key))}>
@@ -111,9 +119,9 @@ export function DateRangeFilter({ range, onChange, count, children }: { range: D
         ))}
       </div>
       <div className="cf-dates">
-        <label className="cf-date"><CalendarGlyph /><span>Từ ngày</span><input type="date" value={range.from} onChange={(event) => setDay('from', event.target.value)} /></label>
+        <label className="cf-date"><CalendarGlyph /><span>{compact ? 'Từ' : 'Từ ngày'}</span><input type="date" value={range.from} onChange={(event) => setDay('from', event.target.value)} /></label>
         <span className="cf-date-arrow" aria-hidden="true">→</span>
-        <label className="cf-date"><CalendarGlyph /><span>Đến ngày</span><input type="date" value={range.to} onChange={(event) => setDay('to', event.target.value)} /></label>
+        <label className="cf-date"><CalendarGlyph /><span>{compact ? 'Đến' : 'Đến ngày'}</span><input type="date" value={range.to} onChange={(event) => setDay('to', event.target.value)} /></label>
       </div>
       {children}
       {count === undefined ? null : <span className="cf-count">{count} phiếu</span>}

@@ -8531,6 +8531,13 @@ body {
 
 .cf-account-filter { --tone: var(--primary); display: flex; align-items: center; gap: 6px; min-width: 190px; flex: 1 1 240px; max-width: 360px; }
 .cf-account-filter .cf-picker { flex: 1; min-width: 0; }
+/* Report filter: tighter so every control fits on one row on a laptop screen. */
+.cf-filter.is-compact { gap: 10px; }
+.cf-filter.is-compact .cf-presets { gap: 2px; }
+.cf-filter.is-compact .cf-presets button { padding: 6px 9px; white-space: nowrap; }
+.cf-filter.is-compact .cf-dates { gap: 6px; }
+.cf-filter.is-compact .cf-date { padding: 5px 8px; }
+.cf-filter.is-compact .cf-account-filter { flex-basis: 190px; max-width: none; }
 .cf-account-filter .cf-picker-panel { min-width: 380px; }
 .cf-account-clear {
   width: 32px;
@@ -8592,6 +8599,7 @@ body {
 
 .cf-table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
 .cf-report-table { min-width: 900px; }
+.cf-table .cf-group-row th { padding-top: 10px; padding-bottom: 10px; color: var(--primary); background: rgba(22, 119, 214, 0.06); text-align: left; }
 .cf-daily-table { min-width: 760px; }
 
 .cf-table th {

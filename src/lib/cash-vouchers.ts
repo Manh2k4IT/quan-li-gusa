@@ -229,7 +229,7 @@ export function assertCashAccess(fields: VoucherAccounts, cashCode: string | nul
   }
 }
 
-// Every role sees every voucher; only the CEO and Kế toán trưởng can delete one.
+// Who sees which voucher is decided in cash-voucher-access.ts; only the CEO and Kế toán trưởng can delete one.
 export const canDeleteVouchers = (role: Role) => role === 'CEO' || role === 'CHIEF_ACCOUNTANT';
 export const voucherOwnerKey = (session: SessionUser) => session.id || session.email;
 

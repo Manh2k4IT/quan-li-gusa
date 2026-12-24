@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { getSession } from '@/lib/auth';
-import { assignedCashCode } from '@/lib/cash-voucher-access';
+import { cashVoucherAccess } from '@/lib/cash-voucher-access';
 import { prisma } from '@/lib/prisma';
 import {
   VoucherInputError,
@@ -19,10 +19,8 @@ export async function GET() {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
-  const [vouchers, cashCode] = await Promise.all([
-    prisma.cashVoucher.findMany({ orderBy: [{ createdAt: 'desc' }, { code: 'desc' }] }),
-    assignedCashCode(session),
-  ]);
+  const { cashCode, visible } = await cashVoucherAccess(session);
+  const vouchers = await prisma.cashVoucher.findMany({ where: visible, orderBy: [{ createdAt: 'desc' }, { code: 'desc' }] });
 
   return NextResponse.json({ vouchers, canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...accountListsFor(cashCode) }, { headers: { 'Cache-Control': 'no-store' } });
 }
@@ -31,7 +29,7 @@ export async function POST(request: Request) {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
-  const cashCode = await assignedCashCode(session);
+  const { category, cashCode } = await cashVoucherAccess(session);
   let fields;
   try {
     fields = validateVoucher(await request.json());
@@ -51,6 +49,7 @@ export async function POST(request: Request) {
         data: {
           ...fields,
           code: nextVoucherCode(prefix, used.map((item) => item.code)),
+          category,
           createdAt: now,
           createdById: voucherOwnerKey(session),
           createdBy: session.name || session.email,

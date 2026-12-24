@@ -198,10 +198,13 @@ model CashVoucher {
   companyBankAccount String
   createdById        String
   createdBy          String   @default("")
+  // The creator's Phân loại when the voucher was made; decides which store sees it.
+  category           String   @default("Chưa phân loại")
   createdAt          DateTime @default(now())
 
   @@index([createdAt])
   @@index([createdById])
+  @@index([category])
 }
 
 enum Role {
