@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
+import DirectoryToggle from '@/components/directory-toggle';
 import { Icon } from '@/components/icons';
 
 type Assignment = { saleId: string; saleName: string; targetRevenue: number; periodStart: string; periodEnd: string; note: string };
@@ -160,6 +161,7 @@ export default function CustomerDirectoryView({ canAssign = true }: { canAssign?
           <p className="users-subtitle">Chọn khách hàng và giao cho Sale chăm sóc, kèm mục tiêu doanh thu. Số liệu mua hàng lấy tự động từ ERP.</p>
         </div>
         <div className="topbar-actions">
+          {canAssign ? <DirectoryToggle active="customers" /> : null}
           <Link href="/my-customers" className="ghost-btn">Tiến độ sale</Link>
         </div>
       </header>

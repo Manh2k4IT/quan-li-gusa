@@ -10,6 +10,8 @@ const SCHEDULE: Array<{ doctype: ErpDoctype; everyMs: number }> = [
   { doctype: 'Sales Order', everyMs: 5 * MINUTE_MS },
   { doctype: 'Sales Invoice', everyMs: 5 * MINUTE_MS },
   { doctype: 'Customer', everyMs: 15 * MINUTE_MS },
+  { doctype: 'Purchase Invoice', everyMs: 15 * MINUTE_MS },
+  { doctype: 'Supplier', everyMs: 30 * MINUTE_MS },
   { doctype: 'Item', everyMs: 30 * MINUTE_MS },
   { doctype: 'Bin', everyMs: 30 * MINUTE_MS },
   { doctype: 'Address', everyMs: 30 * MINUTE_MS },

@@ -70,7 +70,7 @@ const MANAGEMENT_SECTIONS: NavSection[] = [
   {
     title: 'Khách hàng',
     items: [
-      { href: '/customers', label: 'Danh sách khách hàng', icon: 'users' },
+      { href: '/customers', label: 'Danh sách khách hàng', icon: 'users', match: ['/suppliers'] },
       { href: '/my-customers', label: 'Tiến độ sale', icon: 'chart' },
       { href: '/customer-history', label: 'Lịch sử chăm khách', icon: 'clock' },
     ],

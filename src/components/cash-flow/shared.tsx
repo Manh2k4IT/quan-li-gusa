@@ -3,6 +3,11 @@
 import { useEffect, useState } from 'react';
 import { BANK_TRANSFER, cashAccountField, isCashAccount } from '@/lib/cash-vouchers';
 
+// Keeps the browser's own suggestions from covering a field that asks for someone else's name, phone or
+// address. Chrome ignores autocomplete="off" there but offers no saved address for a purpose it does not
+// know; leaving out `name` also stops it from remembering past entries. `data-field` identifies the input.
+export const noBrowserSuggestions = (field: string) => ({ 'data-field': field, autoComplete: 'voucher-contact' });
+
 export type CashVoucher = {
   id: string;
   code: string;

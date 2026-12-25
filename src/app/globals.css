@@ -5321,7 +5321,7 @@ body {
   background: rgba(255, 255, 255, 0.89);
 }
 
-.cx-view-toggle button {
+.cx-view-toggle :is(button, a) {
   padding: 5px 12px;
   border: none;
   border-radius: 7px;
@@ -5332,7 +5332,7 @@ body {
   cursor: pointer;
 }
 
-.cx-view-toggle button.active {
+.cx-view-toggle :is(button, a).active {
   background: rgba(22, 119, 214, 0.22);
   color: #0f172a;
 }
@@ -8936,10 +8936,13 @@ body {
 .cf-picker-check { flex: 0 0 16px; width: 16px; height: 16px; color: var(--tone); stroke-width: 2.6; opacity: 0; }
 .cf-picker-option.is-selected .cf-picker-check { opacity: 1; }
 .cf-picker-option.is-selected .cf-picker-code { color: #ffffff; background: var(--tone); }
+.cf-suggest-hint { margin: 0; padding: 9px 14px; border-bottom: 1px solid var(--line); color: var(--muted); font-size: 0.78rem; }
 .cf-picker-none { margin: 0; padding: 18px 12px; color: var(--muted); font-size: 0.85rem; text-align: center; }
 
 /* Voucher detail */
-.cf-detail { width: min(620px, calc(100vw - 2rem)); }
+.cf-detail { width: min(680px, calc(100vw - 2rem)); }
+/* Sized to show a whole voucher without scrolling; only a very low screen or a very long note scrolls. */
+.cf-detail .cf-detail-body { gap: 12px; padding: 18px 22px; }
 .cf-detail-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .cf-detail-head h2 { margin: 6px 0 2px; font-size: 1.45rem; }
 .cf-detail-head p { margin: 0; color: var(--muted); font-size: 0.84rem; }
@@ -8968,7 +8971,7 @@ body {
 .cf-detail-amount b { color: var(--tone); font-size: 1.4rem; font-variant-numeric: tabular-nums; }
 .cf-detail-amount em { margin-left: auto; padding: 3px 10px; border-radius: 999px; background: rgba(148, 163, 184, 0.156); font-size: 0.78rem; font-style: normal; font-weight: 600; }
 
-.cf-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px 18px; margin: 0; }
+.cf-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 18px; margin: 0; }
 .cf-detail-item { min-width: 0; }
 .cf-detail-item.is-wide { grid-column: 1 / -1; }
 .cf-detail-item dt { color: var(--muted); font-size: 0.74rem; font-weight: 600; }
@@ -10029,15 +10032,16 @@ body { background: var(--bg); }
   background: #ffffff;
   overflow: hidden;
 }
-.cx-view-toggle button {
+.cx-view-toggle :is(button, a) {
   height: 34px;
   padding: 0 14px;
   border-radius: 0;
   color: #495057;
   font-weight: 500;
 }
-.cx-view-toggle button + button { border-left: 1px solid #d9dde3; }
-.cx-view-toggle button.active { background: var(--primary); color: #ffffff; }
+.cx-view-toggle a { display: inline-flex; align-items: center; text-decoration: none; }
+.cx-view-toggle :is(button + button, a + a) { border-left: 1px solid #d9dde3; }
+.cx-view-toggle :is(button, a).active { background: var(--primary); color: #ffffff; }
 
 /* Report hub tiles. */
 .report-section-title {

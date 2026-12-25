@@ -16,6 +16,7 @@ import {
   useCashVouchers,
   type CashVoucher,
   type DateRange,
+  noBrowserSuggestions,
 } from '@/components/cash-flow/shared';
 import { BANK_TRANSFER, cashAccountField, currentAccount, editDeadline, isCashAccount } from '@/lib/cash-vouchers';
 
@@ -91,6 +92,8 @@ export default function CashVouchersView() {
   const dialog = useRef<HTMLDialogElement>(null);
   const detailDialog = useRef<HTMLDialogElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
+  // Phone and address filled in by the last picked name, to tell them apart from what the user typed.
+  const autoFilled = useRef({ phone: '', address: '' });
 
   // Receipts: from customers / suppliers into cash or bank. Payments: from cash or bank out to suppliers / customers.
   const pickers = useMemo(() => ({
@@ -128,7 +131,7 @@ export default function CashVouchersView() {
     setFormError('');
     setNotice('');
     dialog.current?.showModal();
-    requestAnimationFrame(() => formRef.current?.querySelector<HTMLInputElement>('input[name=customerName]')?.focus());
+    requestAnimationFrame(() => formRef.current?.querySelector<HTMLInputElement>('input[data-field=customerName]')?.focus());
   };
 
   const openEdit = (voucher: CashVoucher) => {
@@ -157,7 +160,7 @@ export default function CashVouchersView() {
     const missing = REQUIRED.find(([field]) => !(field === 'orderCode' && kind === 'chi') && !form[field].trim()) ?? (!form.description.trim() ? ['description', 'diễn giải'] as const : null);
     if (missing) {
       setFormError(`Vui lòng nhập ${missing[1]}.`);
-      formRef.current?.querySelector<HTMLElement>(`[name=${missing[0]}]`)?.focus();
+      formRef.current?.querySelector<HTMLElement>(`[name=${missing[0]}], [data-field=${missing[0]}]`)?.focus();
       return;
     }
     if (!form.paymentMethod) return setFormError('Vui lòng chọn phương thức thanh toán.');
@@ -313,17 +316,22 @@ export default function CashVouchersView() {
               <CustomerSuggest
                 value={form.customerName}
                 onChange={set('customerName')}
-                // Picking an ERP customer fills in their phone and address; fields ERP leaves empty keep what was typed.
-                onPick={(customer) => setForm((current) => ({
-                  ...current,
-                  customerName: customer.name,
-                  phone: customer.phone || current.phone,
-                  address: customer.address || current.address,
-                }))}
+                kind={kind}
+                // Picking a name fills in its phone and address. Where ERP has none, typed text stays but details of a previously picked name are cleared.
+                onPick={(picked) => {
+                  const previous = autoFilled.current;
+                  autoFilled.current = { phone: picked.phone, address: picked.address };
+                  setForm((current) => ({
+                    ...current,
+                    customerName: picked.name,
+                    phone: picked.phone || (current.phone === previous.phone ? '' : current.phone),
+                    address: picked.address || (current.address === previous.address ? '' : current.address),
+                  }));
+                }}
               />
             </label>
-            <label className="cf-field is-wide"><span>Địa chỉ <em>*</em></span><input name="address" maxLength={250} autoComplete="off" value={form.address} onChange={(event) => set('address')(event.target.value)} /></label>
-            <label className="cf-field"><span>Số điện thoại <em>*</em></span><input name="phone" type="tel" inputMode="tel" maxLength={20} autoComplete="off" value={form.phone} onChange={(event) => set('phone')(event.target.value)} /></label>
+            <label className="cf-field is-wide"><span>Địa chỉ <em>*</em></span><input {...noBrowserSuggestions('address')} maxLength={250} value={form.address} onChange={(event) => set('address')(event.target.value)} /></label>
+            <label className="cf-field"><span>Số điện thoại <em>*</em></span><input {...noBrowserSuggestions('phone')} type="tel" inputMode="tel" maxLength={20} value={form.phone} onChange={(event) => set('phone')(event.target.value)} /></label>
             <label className="cf-field"><span>{isOut ? 'Chi tiền theo đơn hàng' : <>Thu tiền theo đơn hàng <em>*</em></>}</span><input name="orderCode" maxLength={60} placeholder="Mã đơn hàng" autoComplete="off" value={form.orderCode} onChange={(event) => set('orderCode')(event.target.value)} /></label>
             <label className="cf-field">
               <span>{isOut ? 'Số tiền chi' : 'Số tiền thu'} <em>*</em></span>
@@ -408,13 +416,13 @@ export default function CashVouchersView() {
             </div>
             <dl className="cf-detail-grid">
               {([
-                ['Tên khách hàng', detail.customerName, true],
-                ['Địa chỉ', detail.address, true],
+                ['Tên khách hàng', detail.customerName, false],
                 ['Số điện thoại', detail.phone, false],
+                ['Địa chỉ', detail.address, true],
+                ['Tài khoản ghi có', detail.sourceAccount, false],
+                ['Tài khoản ghi nợ', detail.targetAccount, false],
+                ['Tài khoản ngân hàng Công ty', detail.companyBankAccount, false],
                 [detail.kind === 'chi' ? 'Chi tiền theo đơn hàng' : 'Thu tiền theo đơn hàng', detail.orderCode, false],
-                ['Tài khoản ghi có', detail.sourceAccount, true],
-                ['Tài khoản ghi nợ', detail.targetAccount, true],
-                ['Tài khoản ngân hàng Công ty', detail.companyBankAccount, true],
                 ['Diễn giải', detail.description, true],
               ] as const).map(([label, value, wide]) => (
                 <div key={label} className={`cf-detail-item${wide ? ' is-wide' : ''}`}><dt>{label}</dt><dd>{value || '—'}</dd></div>

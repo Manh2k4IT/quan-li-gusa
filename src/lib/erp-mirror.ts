@@ -27,6 +27,8 @@ const DOCTYPES = {
     filters: [['Dynamic Link', 'link_doctype', '=', 'Customer']],
   },
   Item: { fields: ['item_code', 'item_name', 'item_group', 'stock_uom', 'standard_rate', 'is_stock_item', 'creation'] },
+  Supplier: { fields: ['supplier_name', 'supplier_type', 'supplier_group', 'mobile_no', 'disabled', 'on_hold', 'creation'] },
+  'Purchase Invoice': { fields: ['supplier', 'posting_date', 'base_grand_total', 'outstanding_amount', 'is_return', 'docstatus'], alwaysFull: true },
   Bin: { fields: ['item_code', 'actual_qty', 'warehouse'], alwaysFull: true },
   'Sales Order': {
     fields: ['customer', 'customer_name', 'grand_total', 'transaction_date', 'branch', 'status', 'docstatus'],
