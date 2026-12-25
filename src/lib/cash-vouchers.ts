@@ -212,8 +212,8 @@ export function parseAccountCodes(value?: string | null): string[] | null {
 }
 
 // Without a list from the CEO, someone assigned to a store (Phân loại in Quản lý người dùng) uses only that store's
-// cash account and any bank account, and sees the vouchers of the store's own accounts below (banks: see the units
-// in COMPANY_BANK_ACCOUNTS). "Tổng điều hành" and "Chưa phân loại" are not tied to a store and use them all.
+// accounts below and sees their vouchers (banks: see the units in COMPANY_BANK_ACCOUNTS). A store without a bank
+// account of its own may still put any bank on a voucher, or it could not record transfers. "Tổng điều hành" and "Chưa phân loại" are not tied to a store and use them all.
 const CATEGORY_ACCOUNTS: Record<string, { cash: string; banks: string[] }> = {
   'Kho vải Quận 4': { cash: '1111.02', banks: ['1121.02', '1121.07'] },
   'Thời trang Quận 4': { cash: '1111.03', banks: [] },
@@ -223,7 +223,7 @@ const CATEGORY_ACCOUNTS: Record<string, { cash: string; banks: string[] }> = {
 // Accounts a category may put on a voucher, or null when it may use all.
 export function usableAccountCodes(category: string): string[] | null {
   const store = CATEGORY_ACCOUNTS[category];
-  return store ? [store.cash, ...BANK_CODES] : null;
+  return store ? [store.cash, ...(store.banks.length ? store.banks : BANK_CODES)] : null;
 }
 
 // Accounts whose vouchers a category sees.
@@ -231,6 +231,13 @@ export function defaultAccountCodes(category: string): string[] {
   if (category === 'Tổng điều hành') return MONEY_ACCOUNT_CODES;
   const store = CATEGORY_ACCOUNTS[category];
   return store ? [store.cash, ...store.banks] : [];
+}
+
+// Accounts to list in the report filter and the daily table: the person's own ones, plus any other they may use
+// that a voucher they see is on.
+export function listedAccountCodes(ownCodes: string[], usableCodes: string[] | null, vouchers: VoucherAccounts[]) {
+  const used = new Set(vouchers.flatMap((voucher) => [voucher.sourceAccount, voucher.targetAccount, voucher.companyBankAccount]).map((value) => value.split(' - ')[0]));
+  return (usableCodes ?? MONEY_ACCOUNT_CODES).filter((code) => ownCodes.includes(code) || used.has(code));
 }
 
 // Only cash and bank accounts are ever restricted.

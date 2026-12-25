@@ -39,7 +39,7 @@ export default function CashFlowReportView() {
     if (!data) return [];
     const all = [
       { value: CASH, code: 'TM', name: 'Tiền mặt', note: 'Phiếu thu / chi tiền mặt', icon: 'cash', group: 'Phương thức thanh toán' },
-      ...toPickerAccounts(data.sourceAccounts).map((item) => ({ ...item, group: item.icon === 'bank' ? 'Ngân hàng (112)' : 'Tiền mặt (111)' })),
+      ...toPickerAccounts(data.sourceAccounts).filter((item) => data.listedCodes.includes(item.code)).map((item) => ({ ...item, group: item.icon === 'bank' ? 'Ngân hàng (112)' : 'Tiền mặt (111)' })),
       ...toPickerAccounts(data.receiptSourceAccounts).map((item) => ({ ...item, group: `Phiếu thu · ${item.group}` })),
       ...toPickerAccounts(data.paymentTargetAccounts),
     ];

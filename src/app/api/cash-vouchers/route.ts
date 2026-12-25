@@ -10,6 +10,7 @@ import {
   canAssignAccounts,
   canDeleteVouchers,
   canEditAnytime,
+  listedAccountCodes,
   nextVoucherCode,
   validateVoucher,
   voucherCodePrefix,
@@ -20,10 +21,10 @@ export async function GET() {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
-  const { accountCodes, visible } = await cashVoucherAccess(session);
+  const { accountCodes, ownCodes, visible } = await cashVoucherAccess(session);
   const vouchers = await prisma.cashVoucher.findMany({ where: visible, orderBy: [{ createdAt: 'desc' }, { code: 'desc' }] });
 
-  return NextResponse.json({ vouchers, canAssign: canAssignAccounts(session.role), canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...accountListsFor(accountCodes) }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ vouchers, listedCodes: listedAccountCodes(ownCodes, accountCodes, vouchers), canAssign: canAssignAccounts(session.role), canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...accountListsFor(accountCodes) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {

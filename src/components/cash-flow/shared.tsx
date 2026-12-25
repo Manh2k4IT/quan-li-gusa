@@ -37,6 +37,8 @@ export type CashVoucherPayload = {
   // CEO, Quản lý and Kế toán trưởng edit any voucher at any time; others only their own within 12 hours.
   editAnytime: boolean;
   ownerKey: string;
+  // Cash and bank accounts to list in the report filter and the daily table.
+  listedCodes: string[];
   paymentMethods: string[];
   sourceAccounts: ApiAccount[];
   receiptSourceAccounts: ApiAccount[];

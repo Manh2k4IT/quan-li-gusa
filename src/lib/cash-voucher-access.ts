@@ -19,6 +19,8 @@ export async function cashVoucherAccess(session: SessionUser) {
     category,
     // The cash and bank accounts this session may put on a voucher, or null when it may use all.
     accountCodes: assigned ?? usableAccountCodes(category),
+    // The accounts ticked for this person in Phân quyền.
+    ownCodes: assigned ?? defaultAccountCodes(category),
     visible: visibleVouchers(session, category, assigned),
   };
 }

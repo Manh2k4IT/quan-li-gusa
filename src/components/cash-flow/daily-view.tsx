@@ -18,9 +18,9 @@ export default function CashFlowDailyView() {
   const [day, setDay] = useState('');
   const shownDay = day || dayKey(new Date());
 
-  const bankAccounts = (data?.companyBankAccounts ?? []).map((account) => ({ code: account.code, name: account.name, note: account.unit ? `Đơn vị: ${account.unit}` : '' }));
+  const bankAccounts = (data?.companyBankAccounts ?? []).filter((account) => data?.listedCodes.includes(account.code)).map((account) => ({ code: account.code, name: account.name, note: account.unit ? `Đơn vị: ${account.unit}` : '' }));
   const cashAccounts = [
-    ...(data?.sourceAccounts ?? []).filter((account) => isCashAccount(account.code)).map((account) => ({ code: account.code, name: account.name, note: account.note ?? '' })),
+    ...(data?.sourceAccounts ?? []).filter((account) => isCashAccount(account.code) && data?.listedCodes.includes(account.code)).map((account) => ({ code: account.code, name: account.name, note: account.note ?? '' })),
     { code: OTHER_CASH, name: 'Tiền mặt khác', note: 'Phiếu chưa chọn tài khoản tiền mặt' },
   ];
   const accounts = [...cashAccounts, ...bankAccounts];
@@ -75,7 +75,7 @@ export default function CashFlowDailyView() {
           <button className="cf-today" type="button" onClick={() => setDay(dayKey(new Date()))}>Hôm nay</button>
         </div>
       ) : null}
-      {unassigned ? <p className="cf-warning" role="status">{unassigned} phiếu trong ngày không có tài khoản ngân hàng nên không có trong bảng.</p> : null}
+      {unassigned ? <p className="cf-warning" role="status">{unassigned} phiếu trong ngày không thuộc tài khoản nào trong bảng nên chưa được tính.</p> : null}
       <div className="cf-table-wrap">
         <table className="cf-table cf-daily-table">
           <thead>
