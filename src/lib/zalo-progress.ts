@@ -1,5 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { getCustomerDirectory, sumOrdersBetween, type CustomerOrder } from '@/lib/customer-directory';
+import { requireFreshErpOrders } from '@/lib/erp-mirror';
 import { getZaloAppConfig, getZaloSettings, sendZaloGroupText, setZaloSettings, ZALO_KEYS } from '@/lib/zalo';
 
 const DAY_MS = 86_400_000;
@@ -249,6 +250,7 @@ async function sendWeeklyReportIfDue() {
   const settings = await getZaloSettings();
   if (!settings[ZALO_KEYS.groupId] || settings[ZALO_KEYS.lastWeeklyReport] === monday) return false;
 
+  await requireFreshErpOrders();
   await sendWeeklyReport();
   await setZaloSettings({ [ZALO_KEYS.lastWeeklyReport]: monday });
   return true;

@@ -1,4 +1,7 @@
 import { dashboardData } from '@/data/dashboard';
+import { cleanEnvValue, getErpBaseUrl, isErpOverload, isErpPaused, listErpRows, runErpReport } from '@/lib/erp-client';
+import { deriveFromErp, getErpDocuments, getErpSalesSyncedAt, type ErpDoc } from '@/lib/erp-mirror';
+import { readErpSnapshot } from '@/lib/erp-snapshot';
 
 type ErpMetricTone = 'up' | 'down' | 'neutral';
 
@@ -26,9 +29,14 @@ function toNumber(value: unknown) {
 const formatVnd = (value: number) =>
   new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND', maximumFractionDigits: 0 }).format(value);
 
+const HOUR_MS = 60 * 60_000;
+const DAY_MS = 24 * HOUR_MS;
+const OUTSTANDING_MAX_AGE_MS = 15 * 60_000;
+// Older than this, the copied figures are labelled as out of date.
+const STALE_AFTER_MS = 30 * 60_000;
+
 const FASHION_QUAN_4_WAREHOUSE = 'Kho Thời Trang Q4 - CTTGVN';
 const FABRIC_QUAN_4_WAREHOUSE = 'Kho vải Quận 4 - CTTGVN';
-const FABRIC_BEN_THANH_WAREHOUSE = 'Kho vải Bến Thành - CTTGVN';
 
 type ErpWarehouseMonthly = { label: string; quantity: number; revenue: number; expenses: number; orders: number };
 
@@ -56,18 +64,6 @@ export type ErpWarehouseReport = {
   warningMessage?: string;
 };
 
-const ERP_WAREHOUSE_REPORT_CACHE_TTL_MS = 3 * 60 * 1000;
-const erpWarehouseReportCache = new Map<string, { expiresAt: number; value: ErpWarehouseReport }>();
-
-const verifiedWarehousePnlFallbacks = new Map([
-  ['CNO3 - ThÃ¡Â»Âi Trang Q4|2026|7', { income: 400368500, expenses: 19006128, profit: 381362372 }],
-  ['CNO3 - ThÃ¡Â»Âi Trang Q4|2026|8', { income: 113869390, expenses: 6500890, profit: 107368500 }],
-]);
-
-function cleanEnvValue(value: string | undefined) {
-  return (value ?? '').trim().replace(/^(['"])(.*)\1$/, '$2');
-}
-
 const ERP_COMPANY_ALIASES = [
   'CONG TY TNHH GUSA VIET NAM',
   'Công ty TNHH GUSA Việt Nam',
@@ -86,416 +82,51 @@ function normalizeErpCompanyName(value: unknown) {
     .replace(/[^a-z0-9]/g, '');
 }
 
-const erpCompanyCache = { value: '', expiresAt: 0 };
-
-async function getErpCompanyName() {
-  const configured = cleanEnvValue(process.env.ERP_COMPANY);
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-
-  if (erpCompanyCache.value && erpCompanyCache.expiresAt > Date.now()) {
-    return erpCompanyCache.value;
-  }
-
-  const candidates = new Set<string>([configured, ...ERP_COMPANY_ALIASES].filter(Boolean));
-
-  try {
-    const response = await fetch(`${baseUrl}/api/method/frappe.client.get_list`, {
-      method: 'POST',
-      headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        doctype: 'Company',
-        fields: JSON.stringify(['name']),
-        limit_page_length: '50',
-      }).toString(),
-      cache: 'no-store',
-    });
-
-    if (response.ok) {
-      const payload = (await response.json()) as { message?: Array<{ name?: string }> };
-      const names = (payload.message ?? []).map((item) => String(item.name ?? '')).filter(Boolean);
-
-      const match = names.find((name) => {
-        const normalized = normalizeErpCompanyName(name);
-        return [...candidates].some((candidate) => normalizeErpCompanyName(candidate) === normalized || normalized.includes(normalizeErpCompanyName(candidate)) || normalizeErpCompanyName(candidate).includes(normalized));
-      });
-
-      if (match) {
-        erpCompanyCache.value = match;
-        erpCompanyCache.expiresAt = Date.now() + 10 * 60 * 1000;
-        return match;
-      }
-
-      const fallback = names.find((name) => /gusa/i.test(name)) ?? names[0] ?? configured ?? ERP_COMPANY_ALIASES[0];
-      if (fallback) {
-        erpCompanyCache.value = fallback;
-        erpCompanyCache.expiresAt = Date.now() + 10 * 60 * 1000;
-        return fallback;
-      }
-    }
-  } catch {
-    // fall through to configured value
-  }
-
-  const fallbackCompany = configured || ERP_COMPANY_ALIASES[0];
-  erpCompanyCache.value = fallbackCompany;
-  erpCompanyCache.expiresAt = Date.now() + 10 * 60 * 1000;
-  return fallbackCompany;
-}
-
-const erpSessionCookieCache = {
-  value: cleanEnvValue(process.env.ERP_COOKIE || process.env.ERP_SESSION_COOKIE),
-  expiresAt: Date.now() + 30 * 60 * 1000,
-};
-
-function parseCookieHeader(raw: string | null) {
-  if (!raw) return '';
-
-  const segments = raw
-    .split(',')
-    .map((segment) => segment.trim())
-    .filter(Boolean)
-    .flatMap((segment) => segment.split(';').map((part) => part.trim()).filter(Boolean))
-    .filter((segment) => segment.includes('=') && !segment.startsWith('expires=') && !segment.startsWith('max-age=') && !segment.startsWith('path=') && !segment.startsWith('domain=') && !segment.startsWith('samesite='));
-
-  const unique = [...new Set(segments)];
-  return unique.join('; ');
-}
-
-async function ensureErpSessionCookie() {
-  const apiUrl = cleanEnvValue(process.env.ERP_API_URL || process.env.ERP_BASE_URL) || 'https://gusaz.com';
-  const loginUsername = cleanEnvValue(process.env.ERP_USERNAME);
-  const loginPassword = cleanEnvValue(process.env.ERP_PASSWORD);
-
-  if (!loginUsername || !loginPassword) return false;
-
-  if (erpSessionCookieCache.value) {
-    try {
-      const response = await fetch(`${apiUrl.replace(/\/$/, '')}/api/method/frappe.auth.get_logged_user`, {
-        headers: getErpHeaders(),
-        cache: 'no-store',
-      });
-
-      if (response.ok) {
-        return true;
-      }
-    } catch {
-      // fall through to login refresh
-    }
-  }
-
-  try {
-    const response = await fetch(`${apiUrl.replace(/\/$/, '')}/api/method/login`, {
-      method: 'POST',
-      headers: {
-        Accept: 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        'Content-Type': 'application/x-www-form-urlencoded',
-      },
-      body: new URLSearchParams({ usr: loginUsername, pwd: loginPassword }).toString(),
-      cache: 'no-store',
-      redirect: 'manual',
-    });
-
-    const setCookie = parseCookieHeader(response.headers.get('set-cookie'));
-    if (setCookie) {
-      erpSessionCookieCache.value = setCookie;
-    }
-
-    if (!response.ok) {
-      return false;
-    }
-
-    const payload = await response.clone().json().catch(() => null);
-    const text = await response.clone().text().catch(() => '');
-    const loggedIn = response.ok && (
-      payload && (typeof payload.message === 'string' ? payload.message.toLowerCase().includes('logged in') || payload.message.toLowerCase().includes('success') : true)
-      || text.toLowerCase().includes('logged in')
-      || text.toLowerCase().includes('success')
-      || Boolean(erpSessionCookieCache.value)
-    );
-
-    return loggedIn && Boolean(erpSessionCookieCache.value);
-  } catch {
-    return false;
-  }
-}
-
-function getErpHeaders() {
-  const headers: Record<string, string> = {
-    Accept: 'application/json',
-    'X-Requested-With': 'XMLHttpRequest',
-  };
-
-  const apiKey = cleanEnvValue(process.env.ERP_API_KEY);
-  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET);
-  const apiToken = cleanEnvValue(process.env.ERP_API_TOKEN);
-  const cookie = erpSessionCookieCache.value || cleanEnvValue(process.env.ERP_COOKIE || process.env.ERP_SESSION_COOKIE);
-  const csrfToken = cleanEnvValue(process.env.ERP_CSRF_TOKEN || process.env.ERP_CSRF);
-
-  if (apiKey && apiSecret) {
-    const tokenValue = `token ${apiKey}:${apiSecret}`;
-    headers.Authorization = tokenValue;
-    headers['X-Frappe-Authorization'] = tokenValue;
-  } else if (apiToken) {
-    headers.Authorization = `Bearer ${apiToken}`;
-  }
-
-  if (cookie) {
-    headers.Cookie = cookie;
-  }
-
-  if (csrfToken) {
-    headers['X-Frappe-CSRF-Token'] = csrfToken;
-  }
-
-  return headers;
-}
-
-async function fetchWithErpRetry(input: RequestInfo | URL, init: RequestInit = {}) {
-  const response = await fetch(input, init);
-  if ((response.status === 401 || response.status === 403) && process.env.ERP_USERNAME && process.env.ERP_PASSWORD) {
-    const refreshed = await ensureErpSessionCookie();
-    if (refreshed) {
-      return fetch(input, {
-        ...init,
-        headers: {
-          ...(init.headers ?? {}),
-          ...getErpHeaders(),
-        },
-      });
-    }
-  }
-  return response;
-}
-
-async function getErpCustomersUncached() {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = ['name', 'customer_name', 'customer_group', 'email_id', 'mobile_no', 'customer_type', 'creation'];
-
-  await ensureErpSessionCookie();
-
-  const customers: Array<Record<string, unknown>> = [];
-  const pageSize = 500;
-
-  for (let offset = 0; offset < 50000; offset += pageSize) {
-    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/Customer?fields=${encodeURIComponent(JSON.stringify(fields))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      throw new Error(`ERP customer request failed: ${response.status} ${response.statusText}`);
-    }
-
-    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-    const page = Array.isArray(payload.data) ? payload.data : [];
-    customers.push(...page);
-    if (page.length < pageSize) break;
-  }
-
-  return customers;
-}
-
-// Addresses linked to customers, one row per (address, linked customer).
-async function getErpCustomerAddressesUncached() {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = ['name', 'address_line1', 'address_line2', 'city', 'state', 'phone', 'is_primary_address', 'modified', '`tabDynamic Link`.link_name as link_name'];
-  const filters = [['Dynamic Link', 'link_doctype', '=', 'Customer']];
-
-  await ensureErpSessionCookie();
-
-  const addresses: Array<Record<string, unknown>> = [];
-  const pageSize = 2000;
-
-  for (let offset = 0; offset < 100000; offset += pageSize) {
-    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/Address?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify(filters))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      throw new Error(`ERP address request failed: ${response.status} ${response.statusText}`);
-    }
-
-    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-    const page = Array.isArray(payload.data) ? payload.data : [];
-    addresses.push(...page);
-    if (page.length < pageSize) break;
-  }
-
-  return addresses;
-}
-
-async function getErpSalesInvoicesUncached() {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = ['name', 'customer', 'customer_name', 'grand_total', 'posting_date', 'status', 'docstatus'];
-
-  await ensureErpSessionCookie();
-
-  const invoices: Array<Record<string, unknown>> = [];
-  const pageSize = 5000;
-
-  for (let offset = 0; offset < 50000; offset += pageSize) {
-    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/Sales%20Invoice?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify([['docstatus', '=', 1]]))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-
-    if (!response.ok) {
-      throw new Error(`ERP sales invoice request failed: ${response.status} ${response.statusText}`);
-    }
-
-    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-    const page = Array.isArray(payload.data) ? payload.data : [];
-    invoices.push(...page);
-    if (page.length < pageSize) break;
-  }
-
-  return invoices;
-}
-
-async function getErpSalesOrdersUncached() {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = ['name', 'customer', 'customer_name', 'grand_total', 'transaction_date', 'branch', 'status', 'docstatus'];
-  const orders: Array<Record<string, unknown>> = [];
-  const pageSize = 5000;
-
-  await ensureErpSessionCookie();
-
-  for (let offset = 0; offset < 50000; offset += pageSize) {
-    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/Sales%20Order?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify([['docstatus', '!=', 2]]))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-
-    if (!response.ok) throw new Error(`ERP sales order request failed: ${response.status} ${response.statusText}`);
-    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-    const page = Array.isArray(payload.data) ? payload.data : [];
-    orders.push(...page);
-    if (page.length < pageSize) break;
-  }
-
-  return orders;
-}
-
-export function getErpConfig() {
-  const apiUrl = cleanEnvValue(process.env.ERP_API_URL || process.env.ERP_BASE_URL) || 'https://gusaz.com';
-  const apiKey = cleanEnvValue(process.env.ERP_API_KEY);
-  const apiSecret = cleanEnvValue(process.env.ERP_API_SECRET);
-  const apiToken = cleanEnvValue(process.env.ERP_API_TOKEN);
-  const cookie = cleanEnvValue(process.env.ERP_COOKIE || process.env.ERP_SESSION_COOKIE);
-  const csrfToken = cleanEnvValue(process.env.ERP_CSRF_TOKEN || process.env.ERP_CSRF);
-
-  return {
-    apiUrl,
-    apiKey,
-    apiSecret,
-    apiToken,
-    cookie,
-    csrfToken,
-    enabled: Boolean(apiUrl || cookie || csrfToken || apiKey || apiSecret || apiToken),
-  };
-}
-
-export function getErpConfigStatus() {
-  const { enabled, apiUrl, apiKey, apiSecret, apiToken, cookie, csrfToken } = getErpConfig();
-
-  return {
-    enabled,
-    source: apiUrl || 'not-configured',
-    apiKeyConfigured: Boolean(apiKey),
-    apiSecretConfigured: Boolean(apiSecret),
-    tokenConfigured: Boolean(apiToken),
-    cookieConfigured: Boolean(cookie),
-    csrfConfigured: Boolean(csrfToken),
-  };
-}
-
-export async function checkErpConnection() {
-  const { apiUrl, enabled } = getErpConfig();
-
-  if (!enabled || !apiUrl) {
-    return { connected: false, status: 'not-configured' as const };
-  }
-
-  try {
-    const response = await fetchWithErpRetry(`${apiUrl.replace(/\/$/, '')}/api/method/frappe.auth.get_logged_user`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-
-    if (response.ok) {
-      const payload = (await response.json()) as { message?: unknown };
-      return {
-        connected: true,
-        status: 'connected' as const,
-        user: String(payload.message ?? 'unknown'),
-      };
-    }
-
-    return { connected: false, status: 'unauthorized' as const, httpStatus: response.status };
-  } catch {
-    return { connected: false, status: 'unreachable' as const };
-  }
-}
-
-function normalizeMetrics(payload: ErpDashboardPayload | null | undefined): Array<{ label: string; value: string; change: string; tone: ErpMetricTone }> {
-  if (!payload?.metrics || !Array.isArray(payload.metrics)) {
-    return dashboardData.metrics.map((metric) => ({
-      label: String(metric.label ?? 'Metric'),
-      value: String(metric.value ?? '0'),
-      change: String(metric.change ?? '0%'),
-      tone: (metric.tone === 'down' ? 'down' : metric.tone === 'neutral' ? 'neutral' : 'up') as ErpMetricTone,
-    }));
-  }
-
-  return payload.metrics.map((metric): { label: string; value: string; change: string; tone: ErpMetricTone } => {
-    const tone: ErpMetricTone = metric.tone === 'down' ? 'down' : metric.tone === 'neutral' ? 'neutral' : 'up';
-
-    return {
-      label: String(metric.label ?? 'Metric'),
-      value: String(metric.value ?? '0'),
-      change: String(metric.change ?? '0%'),
-      tone,
-    };
+// The company name exactly as ERP spells it; reports reject any other spelling.
+function getErpCompanyName() {
+  return readErpSnapshot('company', DAY_MS, async () => {
+    const rows = await listErpRows('Company', { fields: ['name'], limit: 50 });
+    const names = rows.map((item) => String(item.name ?? '')).filter(Boolean);
+    const candidates = [cleanEnvValue(process.env.ERP_COMPANY), ...ERP_COMPANY_ALIASES].filter(Boolean).map(normalizeErpCompanyName);
+    const match = names.find((name) => {
+      const normalized = normalizeErpCompanyName(name);
+      return candidates.some((candidate) => normalized.includes(candidate) || candidate.includes(normalized));
+    }) ?? names.find((name) => /gusa/i.test(name)) ?? names[0];
+    if (!match) throw new Error('ERP returned no company');
+    return match;
   });
 }
 
-function normalizeRevenueBars(payload: ErpDashboardPayload | null | undefined): number[] {
-  if (!payload?.revenueBars || !Array.isArray(payload.revenueBars)) {
-    return dashboardData.revenueBars.map((value) => Number(value));
-  }
-
-  return payload.revenueBars.map((value) => toNumber(value));
+export function getErpConfigStatus() {
+  return {
+    source: getErpBaseUrl(),
+    apiKeyConfigured: Boolean(cleanEnvValue(process.env.ERP_API_KEY)),
+    apiSecretConfigured: Boolean(cleanEnvValue(process.env.ERP_API_SECRET)),
+  };
 }
 
-function normalizePipeline(payload: ErpDashboardPayload | null | undefined): Array<{ name: string; value: number }> {
-  if (!payload?.pipeline || !Array.isArray(payload.pipeline)) {
-    return dashboardData.pipeline.map((item) => ({
-      name: String(item.name ?? 'Stage'),
-      value: Number(item.value ?? 0),
-    }));
-  }
-
-  return payload.pipeline.map((item) => ({
-    name: String(item.name ?? 'Stage'),
-    value: Number(item.value ?? 0),
-  }));
+// Judged from the last sync instead of asking ERP again on every page view.
+export async function checkErpConnection() {
+  const syncedAt = await getErpSalesSyncedAt();
+  const connected = !isErpPaused() && syncedAt !== null && Date.now() - syncedAt.getTime() < STALE_AFTER_MS;
+  return { connected, status: connected ? 'connected' as const : 'unreachable' as const, lastSyncAt: syncedAt?.toISOString() ?? null };
 }
 
-function normalizeAiMessages(payload: ErpDashboardPayload | null | undefined): string[] {
-  if (!payload?.aiMessages || !Array.isArray(payload.aiMessages)) {
-    return dashboardData.aiMessages.map((item) => String(item));
-  }
 
-  return payload.aiMessages.map((item) => String(item));
+type ProfitAndLoss = { income: number; expenses: number; profit: number; monthlyPerformance: Array<{ label: string; revenue: number; expenses: number; profit: number }> };
+
+function getProfitAndLossSummary(periodicity: 'Yearly' | 'Monthly', year: number): Promise<ProfitAndLoss> {
+  // Closed years barely change; the running year is refreshed hourly.
+  const maxAge = year < new Date().getFullYear() ? DAY_MS : HOUR_MS;
+  return readErpSnapshot(`profit-loss:${periodicity}:${year}`, maxAge, () => fetchProfitAndLossSummary(periodicity, year));
 }
 
-async function getProfitAndLossSummary(baseUrl: string, periodicity: 'Yearly' | 'Monthly' = 'Yearly', reportYear = new Date().getFullYear()) {
-  const year = reportYear;
-  const company = await getErpCompanyName();
-  const filters = {
-    company,
+async function fetchProfitAndLossSummary(periodicity: 'Yearly' | 'Monthly', year: number): Promise<ProfitAndLoss> {
+  const message = await runErpReport<{
+    report_summary?: Array<{ label?: string; value?: number | string }>;
+    chart?: { data?: { labels?: string[]; datasets?: Array<{ name?: string; values?: Array<number | string> }> } };
+  }>('Profit and Loss Statement', {
+    company: await getErpCompanyName(),
     from_fiscal_year: String(year),
     to_fiscal_year: String(year),
     from_date: `${year}-01-01`,
@@ -503,31 +134,9 @@ async function getProfitAndLossSummary(baseUrl: string, periodicity: 'Yearly' | 
     periodicity,
     filter_based_on: 'Fiscal Year',
     include_default_book_entries: 1,
-  };
-
-  const response = await fetch(`${baseUrl}/api/method/frappe.desk.query_report.run`, {
-    method: 'POST',
-    headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      report_name: 'Profit and Loss Statement',
-      filters: JSON.stringify(filters),
-      ignore_prepared_report: 'true',
-    }),
-    cache: 'no-store',
   });
 
-  if (!response.ok) {
-    return null;
-  }
-
-  const payload = (await response.json()) as {
-    message?: {
-      report_summary?: Array<{ label?: string; value?: number | string }>;
-      chart?: { data?: { labels?: string[]; datasets?: Array<{ name?: string; values?: Array<number | string> }> } };
-    };
-  };
-
-  const summary = payload.message?.report_summary ?? [];
+  const summary = message.report_summary ?? [];
   const normalizeKey = (value: string) => normalizeErpText(value);
   const getSummaryValue = (...keys: string[]) => {
     const matches = keys.map((key) => normalizeKey(key));
@@ -542,7 +151,7 @@ async function getProfitAndLossSummary(baseUrl: string, periodicity: 'Yearly' | 
   const expenses = getSummaryValue('Tổng chi phí', 'Total Expense', 'Expense', 'Chi phí', 'Cost', 'Expenses');
   const profit = getSummaryValue('Lợi nhuận', 'Net Profit', 'Profit', 'Lãi/lỗ', 'Net Income');
 
-  const chart = payload.message?.chart?.data;
+  const chart = message.chart?.data;
   const datasets = chart?.datasets ?? [];
   const getValues = (...keys: string[]) => {
     const normalizedKeys = keys.map((key) => normalizeKey(key));
@@ -567,55 +176,15 @@ async function getProfitAndLossSummary(baseUrl: string, periodicity: 'Yearly' | 
   return { income: income || 0, expenses: expenses || 0, profit: profit || income - expenses, monthlyPerformance };
 }
 
-async function getCountBefore(baseUrl: string, doctype: string, date: string) {
-  const filters = JSON.stringify([[doctype, 'creation', '<', date]]);
-  const response = await fetch(
-    `${baseUrl}/api/method/frappe.client.get_count?doctype=${encodeURIComponent(doctype)}&filters=${encodeURIComponent(filters)}`,
-    { headers: getErpHeaders(), cache: 'no-store' },
-  );
+const monthPrefix = (year: number, month: number) => `${year}-${String(month).padStart(2, '0')}`;
+const lastDayOfMonth = (year: number, month: number) => `${monthPrefix(year, month)}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
+const isBetween = (value: unknown, fromDate: string, toDate: string) => {
+  const date = String(value ?? '').slice(0, 10);
+  return date >= fromDate && date <= toDate;
+};
 
-  if (!response.ok) throw new Error(`ERP pipeline count failed: ${response.status}`);
-  const payload = (await response.json()) as { message?: unknown };
-  return toNumber(payload.message);
-}
-
-async function getSalesOrderStatusCount(baseUrl: string, status: string, fromDate?: string, toDate?: string) {
-  const filters: unknown[][] = [['Sales Order', 'status', '=', status]];
-
-  if (fromDate && toDate) {
-    filters.push(['Sales Order', 'transaction_date', 'between', [fromDate, toDate]]);
-  }
-
-  const response = await fetch(
-    `${baseUrl}/api/method/frappe.client.get_count?doctype=Sales%20Order&filters=${encodeURIComponent(JSON.stringify(filters))}`,
-    { headers: getErpHeaders(), cache: 'no-store' },
-  );
-
-  if (!response.ok) throw new Error(`ERP pipeline count failed: ${response.status}`);
-  const payload = (await response.json()) as { message?: unknown };
-  return toNumber(payload.message);
-}
-
-async function getSalesOrderCountInRange(baseUrl: string, fromDate: string, toDate: string) {
-  const filters = JSON.stringify([['Sales Order', 'transaction_date', 'between', [fromDate, toDate]]]);
-  const response = await fetch(
-    `${baseUrl}/api/method/frappe.client.get_count?doctype=Sales%20Order&filters=${encodeURIComponent(filters)}`,
-    { headers: getErpHeaders(), cache: 'no-store' },
-  );
-
-  if (!response.ok) throw new Error(`ERP monthly order count failed: ${response.status}`);
-  const payload = (await response.json()) as { message?: unknown };
-  return toNumber(payload.message);
-}
-
-async function getMonthlyOrderComparison(baseUrl: string) {
-  const year = new Date().getFullYear();
-  const totals = await Promise.all(Array.from({ length: 12 }, (_, index) => {
-    const month = index + 1;
-    const fromDate = `${year}-${String(month).padStart(2, '0')}-01`;
-    const toDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
-    return getSalesOrderCountInRange(baseUrl, fromDate, toDate);
-  }));
+function countOrdersByMonth(orders: ErpDoc[], year: number) {
+  const totals = Array.from({ length: 12 }, (_, index) => orders.filter((order) => String(order.transaction_date ?? '').startsWith(monthPrefix(year, index + 1))).length);
 
   return totals.map((total, index) => {
     const previous = totals[index - 1] ?? 0;
@@ -628,22 +197,16 @@ async function getMonthlyOrderComparison(baseUrl: string) {
   });
 }
 
-async function getErpPipelineDataUncached(fromDate?: string, toDate?: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const counts = await Promise.all(
-    ['Draft', 'To Deliver', 'To Bill', 'Completed', 'Cancelled'].map((status) =>
-      getSalesOrderStatusCount(baseUrl, status, fromDate, toDate),
-    ),
-  );
-
+function countOrdersByStatus(orders: ErpDoc[]) {
   return [
-    { name: 'Mới', value: counts[0] ?? 0 },
-    { name: 'Chờ giao hàng', value: counts[1] ?? 0 },
-    { name: 'Chờ lập hóa đơn', value: counts[2] ?? 0 },
-    { name: 'Thành công', value: counts[3] ?? 0 },
-    { name: 'Đã hủy', value: counts[4] ?? 0 },
-  ];
+    { name: 'Mới', status: 'Draft' },
+    { name: 'Chờ giao hàng', status: 'To Deliver' },
+    { name: 'Chờ lập hóa đơn', status: 'To Bill' },
+    { name: 'Thành công', status: 'Completed' },
+    { name: 'Đã hủy', status: 'Cancelled' },
+  ].map(({ name, status }) => ({ name, value: orders.filter((order) => order.status === status).length }));
 }
+
 
 function normalizeErpText(value: unknown) {
   return String(value ?? '')
@@ -769,212 +332,98 @@ function matchesWarehouseReportRow(row: Record<string, unknown>, warehouse: stri
   return matchesWarehouse(row, warehouse) && matchesItemGroup(row, itemGroup) && matchesUnitType(row, unitType);
 }
 
-async function getErpSalesInvoiceFallback(fromDate: string, toDate: string, warehouse: string, itemGroup: string, unitType: 'piece' | 'meter') {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const [itemsResponse, invoiceItemsResponse] = await Promise.all([
-    fetch(`${baseUrl}/api/resource/Item?fields=${encodeURIComponent(JSON.stringify(['item_code', 'item_name', 'item_group', 'stock_uom', 'uom']))}&limit_page_length=10000`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    }),
-    fetch(`${baseUrl}/api/resource/Sales%20Invoice%20Item?fields=${encodeURIComponent(JSON.stringify(['item_code', 'item_name', 'qty', 'rate', 'amount', 'base_amount', 'net_amount', 'warehouse', 'parent']))}&filters=${encodeURIComponent(JSON.stringify([['Sales Invoice Item', 'posting_date', 'between', [fromDate, toDate]]]))}&limit_page_length=50000`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    }),
-  ]);
-
-  if (!itemsResponse.ok || !invoiceItemsResponse.ok) {
-    return [] as Array<Record<string, unknown>>;
-  }
-
-  const itemsPayload = (await itemsResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const invoiceItemsPayload = (await invoiceItemsResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const itemMap = new Map<string, Record<string, unknown>>();
-
-  for (const item of itemsPayload.data ?? []) {
-    itemMap.set(String(item.item_code ?? ''), item);
-  }
-
-  return (invoiceItemsPayload.data ?? []).filter((row) => {
-    const itemCode = String(row.item_code ?? '');
-    const item = itemMap.get(itemCode) ?? {};
-    const mergedRow = { ...item, ...row };
-    const hasWarehouseMatch = !warehouse || !mergedRow.warehouse || matchesWarehouse(mergedRow, warehouse);
-    const hasGroupMatch = !itemGroup || !mergedRow.item_group || matchesItemGroup(mergedRow, itemGroup);
-    return hasWarehouseMatch && hasGroupMatch && matchesUnitType(mergedRow, unitType);
-  });
+// The rows of ERP's "Item-wise Sales Register" report, built from the copied invoices.
+function getSalesRegisterRows(invoices: ErpDoc[], fromDate: string, toDate: string, filters: { warehouse?: string; itemGroup?: string } = {}) {
+  return invoices
+    .filter((invoice) => Number(invoice.docstatus) === 1 && isBetween(invoice.posting_date, fromDate, toDate))
+    .flatMap((invoice) => (invoice.rows ?? [])
+      .filter((row) => (!filters.warehouse || row.warehouse === filters.warehouse) && (!filters.itemGroup || row.item_group === filters.itemGroup))
+      .map((row): Record<string, unknown> => ({
+        invoice: invoice.name,
+        branch: invoice.branch,
+        customer_group: invoice.customer_group,
+        debit_to: invoice.debit_to,
+        item_code: row.item_code,
+        item_name: row.item_name,
+        item_group: row.item_group,
+        warehouse: row.warehouse,
+        stock_qty: row.stock_qty,
+        stock_uom: row.stock_uom,
+        amount: row.base_net_amount,
+      })));
 }
 
-async function getErpItemWiseSalesRows(fromDate: string, toDate: string, extraFilters: Record<string, string> = {}) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const company = await getErpCompanyName();
-  const response = await fetch(`${baseUrl}/api/method/frappe.desk.query_report.run`, {
-    method: 'POST',
-    headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      report_name: 'Item-wise Sales Register',
-      filters: JSON.stringify({
-        company,
-        from_date: fromDate,
-        to_date: toDate,
-        ...extraFilters,
-      }),
-      ignore_prepared_report: 'true',
-    }),
-    cache: 'no-store',
+type BranchProfitLoss = { income: number; expenses: number; profit: number; source: 'report' | 'ledger' };
+
+function getErpBranchProfitLoss(year: number, month: number, costCenter: string): Promise<BranchProfitLoss> {
+  const fromDate = `${monthPrefix(year, month)}-01`;
+  const toDate = lastDayOfMonth(year, month);
+  const now = new Date();
+  const isCurrentMonth = year === now.getFullYear() && month === now.getMonth() + 1;
+  return readErpSnapshot(`branch-profit-loss:${costCenter}:${fromDate}`, isCurrentMonth ? HOUR_MS : DAY_MS, async () => {
+    try {
+      return { ...await getErpProfitLossForPeriod(fromDate, toDate, costCenter), source: 'report' as const };
+    } catch (error) {
+      // Reading the whole ledger is heavier than the report, so never do it because ERP is overloaded.
+      if (isErpOverload(error)) throw error;
+      return { ...await getErpProfitLossFromGlEntries(fromDate, toDate, costCenter), source: 'ledger' as const };
+    }
   });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`ERP item-wise sales report failed (${response.status}): ${body.slice(0, 180)}`);
-  }
-  const payload = (await response.json()) as { message?: { result?: Array<Record<string, unknown>> } };
-  const rows = payload.message?.result ?? [];
-  if (rows.length || (!extraFilters.warehouse && !extraFilters.item_group)) {
-    return rows;
-  }
-
-  const warehouse = extraFilters.warehouse ?? '';
-  const itemGroup = extraFilters.item_group ?? '';
-  const unitType = extraFilters.unit_type === 'meter' ? 'meter' : 'piece';
-
-  if (!warehouse && !itemGroup) {
-    return [];
-  }
-
-  return getErpSalesInvoiceFallback(fromDate, toDate, warehouse, itemGroup, unitType);
 }
 
 async function getErpProfitLossForPeriod(fromDate: string, toDate: string, costCenter: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
   const costCenterAliases = getCostCenterCandidates(costCenter);
-  const company = await getErpCompanyName();
-  const filters: Record<string, unknown> = {
-    company,
+  const message = await runErpReport<{ report_summary?: Array<{ label?: string; value?: number }> }>('Profit and Loss Statement', {
+    company: await getErpCompanyName(),
     period_start_date: fromDate,
     period_end_date: toDate,
     cost_center: costCenterAliases.length > 1 ? costCenterAliases : [costCenter],
     filter_based_on: 'Date Range',
     periodicity: 'Monthly',
     include_default_book_entries: 1,
-  };
-  const response = await fetch(`${baseUrl}/api/method/frappe.desk.query_report.run`, {
-    method: 'POST',
-    headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      report_name: 'Profit and Loss Statement',
-      filters: JSON.stringify(filters),
-      ignore_prepared_report: 'true',
-    }),
-    cache: 'no-store',
   });
-
-  if (!response.ok) {
-    const body = await response.text().catch(() => '');
-    throw new Error(`ERP warehouse profit and loss report failed (${response.status}): ${body.slice(0, 180)}`);
-  }
-  const payload = (await response.json()) as { message?: { report_summary?: Array<{ label?: string; value?: number }> } };
-  const summary = payload.message?.report_summary ?? [];
+  const summary = message.report_summary ?? [];
   const income = summary.find((item) => item.label?.includes('Tổng thu nhập'))?.value ?? 0;
   const expenses = summary.find((item) => item.label?.includes('Tổng chi phí'))?.value ?? 0;
   const profit = summary.find((item) => item.label?.includes('Lợi nhuận'))?.value ?? income - expenses;
   return { income, expenses, profit };
 }
 
-async function getErpSalesInvoiceMonthlyRows(fromDate: string, toDate: string, costCenter?: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const salesFilters: Array<Array<string | number | string[]>> = [
-    ['Sales Invoice', 'posting_date', 'between', [fromDate, toDate]],
-    ['Sales Invoice', 'docstatus', '!=', 2],
-  ];
-
-  const salesResponse = await fetch(`${baseUrl}/api/resource/Sales%20Invoice?fields=${encodeURIComponent(JSON.stringify(['name', 'cost_center', 'posting_date', 'grand_total', 'total']))}&filters=${encodeURIComponent(JSON.stringify(salesFilters))}&limit_page_length=1000`, {
-    headers: getErpHeaders(),
-    cache: 'no-store',
-  });
-
-  if (!salesResponse.ok) {
-    return [] as Array<Record<string, unknown>>;
-  }
-
-  const salesPayload = (await salesResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const invoices = salesPayload.data ?? [];
-  if (!invoices.length) return [];
-
+function getInvoiceItemRows(invoices: ErpDoc[], fromDate: string, toDate: string, costCenter?: string) {
   const costCenterCandidates = costCenter ? getCostCenterCandidates(costCenter).map((candidate) => normalizeCostCenter(candidate)) : [];
-  const relevantInvoices = costCenterCandidates.length
-    ? invoices.filter((invoice) => {
-        const invoiceCostCenter = normalizeCostCenter(invoice.cost_center);
-        return !invoiceCostCenter || costCenterCandidates.some((candidate) => invoiceCostCenter === candidate || invoiceCostCenter.includes(candidate) || candidate.includes(invoiceCostCenter));
-      })
-    : invoices;
-  const invoiceNames = relevantInvoices.map((invoice) => String(invoice.name ?? '')).filter(Boolean);
-  if (!invoiceNames.length) return [];
+  const matchesCostCenter = (value: string) => costCenterCandidates.some((candidate) => value === candidate || value.includes(candidate) || candidate.includes(value));
 
-  const invoiceDetails: Array<Array<Record<string, unknown>>> = [];
-  for (let index = 0; index < invoiceNames.length; index += 20) {
-    const batch = invoiceNames.slice(index, index + 20);
-    const results = await Promise.allSettled(batch.map(async (invoiceName) => {
-      const response = await fetch(`${baseUrl}/api/resource/Sales%20Invoice/${encodeURIComponent(invoiceName)}`, {
-        headers: getErpHeaders(),
-        cache: 'no-store',
-      });
-      if (!response.ok) return [] as Array<Record<string, unknown>>;
-      const payload = (await response.json()) as { data?: { items?: Array<Record<string, unknown>> } };
-      return (payload.data?.items ?? []).map((row): Record<string, unknown> => ({ ...row, parent: invoiceName }));
-    }));
-    invoiceDetails.push(...results.map((result) => result.status === 'fulfilled' ? result.value : []));
-  }
-
-  const invoiceRows = invoiceDetails.flat();
-
-  return invoiceRows.filter((row) => {
-    if (!costCenter) return true;
-    const rowCostCenter = String(row.cost_center ?? '');
-    if (rowCostCenter) {
-      const rowNormalized = normalizeCostCenter(rowCostCenter);
-      const costCenterMatch = getCostCenterCandidates(costCenter).some((candidate) => normalizeCostCenter(candidate) === rowNormalized || rowNormalized.includes(normalizeCostCenter(candidate)) || normalizeCostCenter(candidate).includes(rowNormalized));
-      if (costCenterMatch) return true;
-    }
-
-    const warehouse = normalizeErpText(row.warehouse ?? row.warehouse_name ?? '');
-    return warehouse.includes('thoi trang') && warehouse.includes('q4');
-  });
+  return invoices
+    .filter((invoice) => Number(invoice.docstatus) !== 2 && isBetween(invoice.posting_date, fromDate, toDate))
+    .filter((invoice) => {
+      const invoiceCostCenter = normalizeCostCenter(invoice.cost_center);
+      return !costCenterCandidates.length || !invoiceCostCenter || matchesCostCenter(invoiceCostCenter);
+    })
+    .flatMap((invoice) => (invoice.rows ?? []).map((row): Record<string, unknown> => ({ ...row, parent: invoice.name })))
+    .filter((row) => {
+      if (!costCenter) return true;
+      if (row.cost_center && matchesCostCenter(normalizeCostCenter(row.cost_center))) return true;
+      const warehouse = normalizeErpText(row.warehouse);
+      return warehouse.includes('thoi trang') && warehouse.includes('q4');
+    });
 }
 
 async function getErpProfitLossFromGlEntries(fromDate: string, toDate: string, costCenter: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
   const costCenterAliases = getCostCenterCandidates(costCenter);
-  const company = await getErpCompanyName();
-  const fields = encodeURIComponent(JSON.stringify(['account', 'debit', 'credit', 'cost_center']));
-  const filters = encodeURIComponent(JSON.stringify([
-    ['GL Entry', 'posting_date', 'between', [fromDate, toDate]],
-    ['GL Entry', 'company', '=', company],
-    ['GL Entry', 'is_cancelled', '=', 0],
-  ]));
-  const response = await fetch(`${baseUrl}/api/resource/GL%20Entry?fields=${fields}&filters=${filters}&limit_page_length=100000`, {
-    headers: getErpHeaders(),
-    cache: 'no-store',
+  const allEntries = await listErpRows('GL Entry', {
+    fields: ['account', 'debit', 'credit', 'cost_center'],
+    filters: [['posting_date', 'between', [fromDate, toDate]], ['company', '=', await getErpCompanyName()], ['is_cancelled', '=', 0]],
+    limit: 100000,
   });
-
-  if (!response.ok) throw new Error(`ERP GL Entry request failed (${response.status})`);
-
-  const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-  const entries = (payload.data ?? []).filter((entry) => {
+  const entries = allEntries.filter((entry) => {
     const entryCostCenter = normalizeCostCenter(entry.cost_center);
     return costCenterAliases.some((candidate) => {
       const alias = normalizeCostCenter(candidate);
       return entryCostCenter === alias || entryCostCenter.startsWith(alias) || alias.startsWith(entryCostCenter);
     });
   });
-  const accountFields = encodeURIComponent(JSON.stringify(['name', 'root_type']));
-  const accountResponse = await fetch(`${baseUrl}/api/resource/Account?fields=${accountFields}&limit_page_length=10000`, {
-    headers: getErpHeaders(),
-    cache: 'no-store',
-  });
-  if (!accountResponse.ok) throw new Error(`ERP Account request failed (${accountResponse.status})`);
-
-  const accountPayload = (await accountResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const accountTypes = new Map((accountPayload.data ?? []).map((account) => [String(account.name ?? ''), String(account.root_type ?? '')]));
+  const accounts = await listErpRows('Account', { fields: ['name', 'root_type'], limit: 10000 });
+  const accountTypes = new Map(accounts.map((account) => [String(account.name ?? ''), String(account.root_type ?? '')]));
   let income = 0;
   let expenses = 0;
   for (const entry of entries) {
@@ -989,54 +438,23 @@ async function getErpProfitLossFromGlEntries(fromDate: string, toDate: string, c
 }
 
 export async function getErpWarehouseReport(warehouse: string, itemGroup: string, unitType: 'piece' | 'meter', year = new Date().getFullYear(), selectedMonth = new Date().getMonth() + 1, costCenter?: string) {
-  const cacheKey = `${warehouse}|${itemGroup}|${unitType}|${year}|${selectedMonth}|${costCenter ?? ''}`;
-  let monthly: Array<Array<Record<string, unknown>>>;
-  let itemWiseWarning: string | undefined;
-
-  try {
-    monthly = await Promise.all(Array.from({ length: 12 }, async (_, index) => {
-      const month = index + 1;
-      const fromDate = `${year}-${String(month).padStart(2, '0')}-01`;
-      const toDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
-
-      try {
-        if (!costCenter) {
-          const reportRows = await getErpItemWiseSalesRows(fromDate, toDate, { warehouse, item_group: itemGroup });
-          if (reportRows.length) {
-            return reportRows;
-          }
-        }
-      } catch {
-        // fall through to direct sales invoice fallback below
+  const { monthly, rows } = await deriveFromErp(`warehouse:${warehouse}|${itemGroup}|${unitType}|${year}|${costCenter ?? ''}`, ['Sales Invoice'], (invoices) => {
+    const monthlyRows = Array.from({ length: 12 }, (_, index) => {
+      const fromDate = `${monthPrefix(year, index + 1)}-01`;
+      const toDate = lastDayOfMonth(year, index + 1);
+      if (!costCenter) {
+        const registerRows = getSalesRegisterRows(invoices, fromDate, toDate, { warehouse, itemGroup });
+        if (registerRows.length) return registerRows;
       }
-
-      const directRows = await getErpSalesInvoiceMonthlyRows(fromDate, toDate, costCenter);
-      return directRows.filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType));
-    }));
-  } catch (error) {
-    const cached = erpWarehouseReportCache.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return {
-        ...cached.value,
-        dataStatus: 'stale' as const,
-        warningMessage: 'ERP phản hồi chậm hoặc lỗi tạm thời. Đang hiển thị dữ liệu cache gần nhất.',
-      };
+      return getInvoiceItemRows(invoices, fromDate, toDate, costCenter).filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType));
+    });
+    let matchedRows = monthlyRows.flat().filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType));
+    if (!matchedRows.length && costCenter) {
+      matchedRows = getInvoiceItemRows(invoices, `${year}-01-01`, `${year}-12-31`)
+        .filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType) || matchesWarehouse(row, warehouse) || matchesItemGroup(row, itemGroup));
     }
-
-    if (!costCenter) throw error;
-    monthly = Array.from({ length: 12 }, () => []);
-    itemWiseWarning = 'Không tải được dữ liệu live theo chi nhánh và tháng trên ERP; dữ liệu chi tiết đang chưa đồng bộ.';
-  }
-  let rows = monthly.flat().filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType));
-
-  if (!rows.length && costCenter) {
-    for (const monthIndex of Array.from({ length: 12 }, (_, index) => index + 1)) {
-      const monthFrom = `${year}-${String(monthIndex).padStart(2, '0')}-01`;
-      const monthTo = `${year}-${String(monthIndex).padStart(2, '0')}-${String(new Date(year, monthIndex, 0).getDate()).padStart(2, '0')}`;
-      const broaderRows = await getErpSalesInvoiceMonthlyRows(monthFrom, monthTo);
-      rows = rows.concat(broaderRows.filter((row) => matchesWarehouseReportRow(row, warehouse, itemGroup, unitType) || matchesWarehouse(row, warehouse) || matchesItemGroup(row, itemGroup)));
-    }
-  }
+    return { monthly: monthlyRows, rows: matchedRows };
+  });
 
   const productMap = new Map<string, { name: string; quantity: number; revenue: number }>();
   for (const row of rows) {
@@ -1066,26 +484,14 @@ export async function getErpWarehouseReport(warehouse: string, itemGroup: string
   let financialDataAvailable = !costCenter;
   if (costCenter) {
     try {
-      selectedPnl = await getErpProfitLossForPeriod(
-        `${year}-${String(selectedMonth).padStart(2, '0')}-01`,
-        `${year}-${String(selectedMonth).padStart(2, '0')}-${String(new Date(year, selectedMonth, 0).getDate()).padStart(2, '0')}`,
-        costCenter,
-      );
+      const { source, ...profitLoss } = await getErpBranchProfitLoss(year, selectedMonth, costCenter);
+      selectedPnl = profitLoss;
       financialDataAvailable = true;
+      if (source === 'ledger') warningMessage = 'Báo cáo P&L ERP không khả dụng; KPI đã được tính từ GL Entry theo cost center.';
     } catch {
-      try {
-        selectedPnl = await getErpProfitLossFromGlEntries(
-          `${year}-${String(selectedMonth).padStart(2, '0')}-01`,
-          `${year}-${String(selectedMonth).padStart(2, '0')}-${String(new Date(year, selectedMonth, 0).getDate()).padStart(2, '0')}`,
-          costCenter,
-        );
-        financialDataAvailable = true;
-        warningMessage = itemWiseWarning ?? 'Báo cáo P&L ERP không khả dụng; KPI đã được tính từ GL Entry theo cost center.';
-      } catch {
-        selectedPnl = { income: 0, expenses: 0, profit: 0 };
-        financialDataAvailable = false;
-        warningMessage = itemWiseWarning ?? 'ChÃ†Â°a lÃ¡ÂºÂ¥y Ã„â€˜Ã†Â°Ã¡Â»Â£c dÃ¡Â»Â¯ liÃ¡Â»â€¡u live P&L ERP cho chi nhÃƒÂ¡nh Ã„â€˜ÃƒÂ£ chÃ¡Â»Ân; khÃƒÂ´ng hiÃ¡Â»Æ’n thÃ¡Â»â€¹ sÃ¡Â»â€˜ liÃ¡Â»â€¡u giÃ¡ÂºÂ£.';
-      }
+      selectedPnl = { income: 0, expenses: 0, profit: 0 };
+      financialDataAvailable = false;
+      warningMessage = 'Chưa lấy được dữ liệu P&L ERP cho chi nhánh đã chọn; không hiển thị số liệu tài chính.';
     }
   }
 
@@ -1094,10 +500,12 @@ export async function getErpWarehouseReport(warehouse: string, itemGroup: string
   }
 
   if (!rows.length && costCenter) {
-    const liveRevenueWarning = 'ERP chÃ†Â°a trÃ¡ÂºÂ£ vÃ¡Â»Â dÃ¡Â»Â¯ liÃ¡Â»â€¡u live cho chi nhÃƒÂ¡nh nÃƒÂ y trong khoÃ¡ÂºÂ£ng thÃ¡Â»Âi gian Ã„â€˜ÃƒÂ£ chÃ¡Â»Ân; sÃ¡Â»â€˜ liÃ¡Â»â€¡u Ã„â€˜ang rÃ¡Â»â€”ng vÃƒÂ¬ nguÃ¡Â»â€œn dÃ¡Â»Â¯ liÃ¡Â»â€¡u chÃ†Â°a Ã„â€˜Ã¡Â»â€œng bÃ¡Â»â„¢.';
+    const liveRevenueWarning = 'ERP không có dữ liệu bán hàng cho chi nhánh này trong khoảng thời gian đã chọn.';
     warningMessage = warningMessage ? `${warningMessage} ${liveRevenueWarning}` : liveRevenueWarning;
   }
 
+  const syncedAt = await getErpSalesSyncedAt();
+  const isStale = !syncedAt || Date.now() - syncedAt.getTime() > STALE_AFTER_MS;
   const report: ErpWarehouseReport = {
     warehouse,
     itemGroup,
@@ -1118,13 +526,12 @@ export async function getErpWarehouseReport(warehouse: string, itemGroup: string
     selectedProfit: selectedPnl.profit,
     selectedPnlRevenue: selectedPnl.income,
     financialDataAvailable,
-    dataStatus: 'live',
-    warningMessage: itemWiseWarning ?? warningMessage,
+    dataStatus: isStale ? 'stale' : 'live',
+    warningMessage: isStale ? `ERP chưa phản hồi. Đang hiển thị dữ liệu cập nhật lúc ${syncedAt?.toLocaleString('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh' }) ?? 'chưa rõ'}.` : warningMessage,
   };
 
   report.monthlySummary[selectedMonth - 1].expenses = selectedPnl.expenses;
 
-  erpWarehouseReportCache.set(cacheKey, { expiresAt: Date.now() + ERP_WAREHOUSE_REPORT_CACHE_TTL_MS, value: report });
   return report;
 }
 
@@ -1133,107 +540,45 @@ function isMeterUom(value: unknown) {
   return uom === 'm' || uom.includes('met') || uom.includes('mtr');
 }
 
-function isFabricSalesReportRow(row: Record<string, unknown>) {
-  const group = normalizeErpText(row.item_group ?? row.item_group_name ?? row.category);
-  if (group) return group.includes('vai') || group.includes('fabric');
-  return isMeterUom(row.uom ?? row.stock_uom ?? row.unit);
-}
-
 function isFashionSalesReportRow(row: Record<string, unknown>) {
   const group = normalizeErpText(row.item_group ?? row.item_group_name ?? row.category);
   const unit = normalizeErpText(row.uom ?? row.stock_uom ?? row.unit);
   return group === 'thanh pham' && (unit.includes('cai') || unit.includes('piece') || unit.includes('pcs') || unit.includes('unit') || unit.includes('nos'));
 }
 
-const erpOrderItemsCache = new Map<string, { expiresAt: number; items: Array<Record<string, unknown>> }>();
-let erpItemMasterCache: { expiresAt: number; items: Array<Record<string, unknown>> } | null = null;
-
-async function getErpItemMaster(baseUrl: string) {
-  if (erpItemMasterCache && erpItemMasterCache.expiresAt > Date.now()) {
-    return erpItemMasterCache.items;
-  }
-
-  const fields = encodeURIComponent(JSON.stringify(['item_code', 'item_name', 'item_group', 'stock_uom']));
-  const response = await fetch(`${baseUrl}/api/resource/Item?fields=${fields}&limit_page_length=10000`, {
-    headers: getErpHeaders(),
-    cache: 'no-store',
-  });
-
-  if (!response.ok) throw new Error('ERP item master request failed');
-
-  const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-  const items = payload.data ?? [];
-  erpItemMasterCache = { expiresAt: Date.now() + 5 * 60 * 1000, items };
-  return items;
-}
-
-async function getSalesOrderItems(baseUrl: string, orderNames: string[]) {
-  const uniqueNames = [...new Set(orderNames)];
-  const items: Array<Record<string, unknown>> = [];
-  const missingNames = uniqueNames.filter((orderName) => {
-    const cached = erpOrderItemsCache.get(orderName);
-    if (cached && cached.expiresAt > Date.now()) {
-      items.push(...cached.items);
-      return false;
-    }
-    return true;
-  });
-
-  for (let index = 0; index < missingNames.length; index += 100) {
-    const batch = await Promise.all(missingNames.slice(index, index + 100).map(async (orderName) => {
-      const response = await fetch(`${baseUrl}/api/resource/Sales%20Order/${encodeURIComponent(orderName)}`, {
-        headers: getErpHeaders(),
-        cache: 'no-store',
-      });
-
-      if (!response.ok) return { orderName, items: [] };
-
-      const payload = (await response.json()) as { data?: { items?: Array<Record<string, unknown>> } };
-      const orderItems = (payload.data?.items ?? []).map((item) => ({ ...item, parent: orderName }));
-      return { orderName, items: orderItems };
+// Orders placed in the period, with their item rows completed from the item list.
+function getOrderRows(orders: ErpDoc[], items: ErpDoc[], fromDate: string, toDate: string) {
+  const itemByCode = new Map(items.map((item) => [String(item.item_code ?? ''), item]));
+  return orders
+    .filter((order) => isBetween(order.transaction_date, fromDate, toDate))
+    .flatMap((order) => (order.rows ?? []).map((row): Record<string, unknown> => {
+      const master = itemByCode.get(String(row.item_code ?? ''));
+      return {
+        ...row,
+        ...(master ? { item_name: master.item_name, item_group: master.item_group, stock_uom: master.stock_uom } : {}),
+        parent: order.name,
+        orderStatus: String(order.status ?? 'Draft'),
+      };
     }));
-
-    for (const result of batch) {
-      erpOrderItemsCache.set(result.orderName, { expiresAt: Date.now() + 5 * 60 * 1000, items: result.items });
-      items.push(...result.items);
-    }
-  }
-
-  return items;
 }
 
-async function getErpFashionPipelineDataUncached(fromDate?: string, toDate?: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = encodeURIComponent(JSON.stringify(['name', 'status', 'transaction_date']));
-  const masterFields = encodeURIComponent(JSON.stringify(['item_code', 'item_name', 'item_group', 'stock_uom']));
-  const filters = fromDate && toDate
-    ? `&filters=${encodeURIComponent(JSON.stringify([['Sales Order', 'transaction_date', 'between', [fromDate, toDate]]]))}`
-    : '';
-  const [ordersResponse, masterResponse] = await Promise.all([
-    fetch(`${baseUrl}/api/resource/Sales%20Order?fields=${fields}${filters}&limit_page_length=5000`, { headers: getErpHeaders(), cache: 'no-store' }),
-    fetch(`${baseUrl}/api/resource/Item?fields=${masterFields}&limit_page_length=10000`, { headers: getErpHeaders(), cache: 'no-store' }),
-  ]);
+export function getErpFashionPipelineData(fromDate: string, toDate: string) {
+  return deriveFromErp(`fashion-progress:${fromDate}:${toDate}`, ['Sales Order', 'Item'], (orders, items) =>
+    summarizeFashionOrders(getOrderRows(orders, items, fromDate, toDate)));
+}
 
-  if (!ordersResponse.ok || !masterResponse.ok) throw new Error('ERP fashion pipeline request failed');
-
-  const ordersPayload = (await ordersResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const masterPayload = (await masterResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const masterByCode = new Map((masterPayload.data ?? []).map((item) => [String(item.item_code ?? ''), item]));
-  const orders = ordersPayload.data ?? [];
-  const items = await getSalesOrderItems(baseUrl, orders.map((order) => String(order.name ?? '')).filter(Boolean));
+function summarizeFashionOrders(rows: Array<Record<string, unknown>>) {
   const fashionOrders = new Set<string>();
-  const orderStatus = new Map(orders.map((order) => [String(order.name ?? ''), String(order.status ?? 'Draft')]));
   const statusCounts = new Map<string, Set<string>>();
   const statusQuantities = new Map<string, number>();
   let totalFashionQuantity = 0;
 
-  for (const item of items) {
+  for (const item of rows) {
     const parent = String(item.parent ?? '');
-    const master = masterByCode.get(String(item.item_code ?? '')) ?? {};
-    if (!parent || !isFashionErpItem({ ...item, ...master })) continue;
+    if (!parent || !isFashionErpItem(item)) continue;
 
     fashionOrders.add(parent);
-    const status = orderStatus.get(parent) ?? 'Draft';
+    const status = String(item.orderStatus);
     const statusOrders = statusCounts.get(status) ?? new Set<string>();
     statusOrders.add(parent);
     statusCounts.set(status, statusOrders);
@@ -1259,16 +604,13 @@ async function getErpFashionPipelineDataUncached(fromDate?: string, toDate?: str
   }));
 }
 
-async function getErpFashionMonthlyComparisonUncached(year: number) {
-  const monthlySales = await Promise.all(Array.from({ length: 12 }, (_, index) => {
-    const month = index + 1;
-    const fromDate = `${year}-${String(month).padStart(2, '0')}-01`;
-    const toDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
-    return getErpItemWiseSalesRows(fromDate, toDate, {
-      warehouse: FASHION_QUAN_4_WAREHOUSE,
-      item_group: 'Thành phẩm',
-    });
-  }));
+export function getErpFashionMonthlyComparison(year: number) {
+  return deriveFromErp(`fashion-comparison:${year}`, ['Sales Invoice'], (invoices) => compareFashionMonths(invoices, year));
+}
+
+function compareFashionMonths(invoices: ErpDoc[], year: number) {
+  const monthlySales = Array.from({ length: 12 }, (_, index) =>
+    getSalesRegisterRows(invoices, `${monthPrefix(year, index + 1)}-01`, lastDayOfMonth(year, index + 1), { warehouse: FASHION_QUAN_4_WAREHOUSE, itemGroup: 'Thành phẩm' }));
 
   return monthlySales.map((rows, index) => {
     const fashionRows = rows.filter(isFashionSalesReportRow);
@@ -1287,46 +629,21 @@ async function getErpFashionMonthlyComparisonUncached(year: number) {
   });
 }
 
-async function getErpFabricProgressUncached(fromDate: string, toDate: string, warehouse = FABRIC_QUAN_4_WAREHOUSE) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = encodeURIComponent(JSON.stringify(['name', 'status', 'transaction_date']));
-  const masterFields = encodeURIComponent(JSON.stringify(['item_code', 'item_name', 'item_group', 'stock_uom']));
-  const filters = encodeURIComponent(JSON.stringify([['Sales Order', 'transaction_date', 'between', [fromDate, toDate]]]));
-  const [ordersResponse, masterResponse] = await Promise.all([
-    fetch(`${baseUrl}/api/resource/Sales%20Order?fields=${fields}&filters=${filters}&limit_page_length=5000`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    }),
-    fetch(`${baseUrl}/api/resource/Item?fields=${masterFields}&limit_page_length=10000`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    }),
-  ]);
+export function getErpFabricProgress(fromDate: string, toDate: string, warehouse = FABRIC_QUAN_4_WAREHOUSE) {
+  return deriveFromErp(`fabric-progress:${warehouse}:${fromDate}:${toDate}`, ['Sales Order', 'Item'], (orders, items) =>
+    summarizeFabricOrders(getOrderRows(orders, items, fromDate, toDate), warehouse));
+}
 
-  if (!ordersResponse.ok || !masterResponse.ok) {
-    throw new Error('ERP fabric progress request failed');
-  }
-
-  const ordersPayload = (await ordersResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const masterPayload = (await masterResponse.json()) as { data?: Array<Record<string, unknown>> };
-  const itemsPayload = { data: await getSalesOrderItems(baseUrl, (ordersPayload.data ?? []).map((order) => String(order.name ?? '')).filter(Boolean)) };
-  const masterByCode = new Map((masterPayload.data ?? []).map((item) => [String(item.item_code ?? ''), item]));
-  const orderStatus = new Map<string, string>();
+function summarizeFabricOrders(rows: Array<Record<string, unknown>>, warehouse: string) {
   const fabricOrders = new Set<string>();
   const statusCounts = new Map<string, Set<string>>();
   const statusMeters = new Map<string, number>();
 
-  for (const order of ordersPayload.data ?? []) {
-    const name = String(order.name ?? '');
-    if (name) orderStatus.set(name, String(order.status ?? 'Draft'));
-  }
-
-  for (const item of itemsPayload.data ?? []) {
+  for (const item of rows) {
     const parent = String(item.parent ?? '');
-    const master = masterByCode.get(String(item.item_code ?? '')) ?? {};
-    if (parent && matchesWarehouse(item, warehouse) && isFabricErpItem({ ...item, ...master })) {
+    if (parent && matchesWarehouse(item, warehouse) && isFabricErpItem(item)) {
       fabricOrders.add(parent);
-      const status = orderStatus.get(parent) ?? 'Draft';
+      const status = String(item.orderStatus);
       const orders = statusCounts.get(status) ?? new Set<string>();
       orders.add(parent);
       statusCounts.set(status, orders);
@@ -1356,16 +673,13 @@ async function getErpFabricProgressUncached(fromDate: string, toDate: string, wa
   });
 }
 
-async function getErpFabricMonthlyComparisonUncached(year: number, warehouse = FABRIC_QUAN_4_WAREHOUSE) {
-  const monthlySales = await Promise.all(Array.from({ length: 12 }, (_, index) => {
-    const month = index + 1;
-    const fromDate = `${year}-${String(month).padStart(2, '0')}-01`;
-    const toDate = `${year}-${String(month).padStart(2, '0')}-${String(new Date(year, month, 0).getDate()).padStart(2, '0')}`;
-    return getErpItemWiseSalesRows(fromDate, toDate, {
-      warehouse,
-      item_group: 'Vải',
-    });
-  }));
+export function getErpFabricMonthlyComparison(year: number, warehouse = FABRIC_QUAN_4_WAREHOUSE) {
+  return deriveFromErp(`fabric-comparison:${warehouse}:${year}`, ['Sales Invoice'], (invoices) => compareFabricMonths(invoices, year, warehouse));
+}
+
+function compareFabricMonths(invoices: ErpDoc[], year: number, warehouse: string) {
+  const monthlySales = Array.from({ length: 12 }, (_, index) =>
+    getSalesRegisterRows(invoices, `${monthPrefix(year, index + 1)}-01`, lastDayOfMonth(year, index + 1), { warehouse, itemGroup: 'Vải' }));
 
   return monthlySales.map((rows, index) => {
     // The ERP report already applies warehouse + item-group filters. Keep every meter row
@@ -1402,183 +716,61 @@ export type ErpProductAnalysisRow = {
   reorderPoint: number;
 };
 
-async function getErpProductAnalysisUncached(fromDate = '2020-01-01', toDate = new Date().toISOString().slice(0, 10)): Promise<ErpProductAnalysisRow[]> {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = (value: string[]) => encodeURIComponent(JSON.stringify(value));
-  const company = await getErpCompanyName();
+export function getErpProductAnalysis(fromDate = '2020-01-01', toDate = new Date().toISOString().slice(0, 10)): Promise<ErpProductAnalysisRow[]> {
+  return deriveFromErp(`products:${fromDate}:${toDate}`, ['Item', 'Bin', 'Sales Invoice'], (items, bins, invoices) => {
+    const getGroup = (value: unknown) => {
+      const normalized = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd');
+      if (normalized.includes('thoi trang q4') || normalized.includes('thoi trang quan 4')) return 'Thời trang Quận 4';
+      if (normalized.includes('vai ben thanh')) return 'Vải Bến Thành';
+      if (normalized.includes('vai quan 4')) return 'Vải Quận 4';
+      return null;
+    };
+    const stockByKey = new Map<string, number>();
+    const salesByKey = new Map<string, { quantity: number; revenue: number; orders: Set<string> }>();
 
-  async function getAllRows(doctype: string, selectedFields: string[], pageSize: number) {
-    const rows: Array<Record<string, unknown>> = [];
-    for (let offset = 0; offset < 100000; offset += pageSize) {
-      const response = await fetchWithErpRetry(`${baseUrl}/api/resource/${encodeURIComponent(doctype)}?fields=${fields(selectedFields)}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-        headers: getErpHeaders(),
-        cache: 'no-store',
-      });
-      if (!response.ok) throw new Error(`ERP product request failed for ${doctype}: ${response.status}`);
-      const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-      const page = Array.isArray(payload.data) ? payload.data : [];
-      rows.push(...page);
-      if (page.length < pageSize) break;
-    }
-    return rows;
-  }
-
-  const [items, bins, invoices, invoiceItems, orderItems] = await Promise.all([
-    getAllRows('Item', ['name', 'item_code', 'item_name', 'item_group', 'standard_rate', 'is_stock_item'], 1000),
-    getAllRows('Bin', ['item_code', 'actual_qty', 'warehouse'], 5000),
-    getAllRows('Sales Invoice', ['name', 'branch', 'docstatus'], 5000),
-    getAllRows('Sales Invoice Item', ['item_code', 'parent', 'qty', 'rate', 'amount', 'base_amount', 'net_amount', 'base_net_amount'], 5000).catch(() => []),
-    getAllRows('Sales Order Item', ['item_code', 'parent', 'qty', 'rate', 'amount', 'base_amount'], 5000).catch(() => []),
-  ]);
-  const getGroup = (value: unknown) => {
-    const normalized = String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/đ/g, 'd');
-    if (normalized.includes('thoi trang q4') || normalized.includes('thoi trang quan 4')) return 'Thời trang Quận 4';
-    if (normalized.includes('vai ben thanh')) return 'Vải Bến Thành';
-    if (normalized.includes('vai quan 4')) return 'Vải Quận 4';
-    return null;
-  };
-  const invoiceGroup = new Map(invoices.filter((invoice) => Number(invoice.docstatus) !== 2).map((invoice) => [String(invoice.name ?? ''), getGroup(invoice.branch)]));
-  const stockByGroupSku = new Map<string, number>();
-  const soldBySku = new Map<string, { quantity: number; revenue: number }>();
-  const orderedBySku = new Map<string, { quantity: number; revenue: number }>();
-  const reportSalesBySku = new Map<string, { quantity: number; revenue: number }>();
-  const invoiceOrdersBySku = new Map<string, Set<string>>();
-  const orderOrdersBySku = new Map<string, Set<string>>();
-  const reportOrdersBySku = new Map<string, Set<string>>();
-
-  for (const bin of bins) {
-    const sku = String(bin.item_code ?? '');
-    const group = getGroup(bin.warehouse);
-    if (sku && group) {
+    for (const bin of bins) {
+      const sku = String(bin.item_code ?? '');
+      const group = getGroup(bin.warehouse);
+      if (!sku || !group) continue;
       const key = `${group}|${sku}`;
-      stockByGroupSku.set(key, (stockByGroupSku.get(key) ?? 0) + toNumber(bin.actual_qty));
+      stockByKey.set(key, (stockByKey.get(key) ?? 0) + toNumber(bin.actual_qty));
     }
-  }
 
-  for (const invoiceItem of invoiceItems) {
-    const sku = String(invoiceItem.item_code ?? '');
-    if (!sku) continue;
+    for (const row of getSalesRegisterRows(invoices, fromDate, toDate)) {
+      const sku = String(row.item_code ?? '');
+      const group = getGroup(row.branch) ?? getGroup(row.customer_group) ?? getGroup(row.debit_to);
+      if (!sku || !group) continue;
+      const key = `${group}|${sku}`;
+      const sales = salesByKey.get(key) ?? { quantity: 0, revenue: 0, orders: new Set<string>() };
+      sales.quantity += toNumber(row.stock_qty);
+      sales.revenue += toNumber(row.amount);
+      sales.orders.add(String(row.invoice));
+      salesByKey.set(key, sales);
+    }
 
-    const quantity = toNumber(invoiceItem.qty);
-    const amount = toNumber(invoiceItem.amount)
-      || toNumber(invoiceItem.base_amount)
-      || toNumber(invoiceItem.net_amount)
-      || toNumber(invoiceItem.base_net_amount)
-      || quantity * toNumber(invoiceItem.rate);
-    const current = soldBySku.get(sku) ?? { quantity: 0, revenue: 0 };
-    soldBySku.set(sku, {
-      quantity: current.quantity + quantity,
-      revenue: current.revenue + amount,
+    const itemBySku = new Map(items.map((item) => [String(item.item_code ?? item.name), item]));
+    return [...new Set([...stockByKey.keys(), ...salesByKey.keys()])].flatMap((key) => {
+      const separator = key.indexOf('|');
+      const sku = key.slice(separator + 1);
+      const item = itemBySku.get(sku);
+      if (!item || Number(item.is_stock_item) !== 1) return [];
+      const sales = salesByKey.get(key);
+      return [{
+        sku,
+        name: String(item.item_name ?? item.name ?? sku),
+        category: String(item.item_group ?? 'Chưa phân loại'),
+        businessGroup: key.slice(0, separator),
+        unitPrice: toNumber(item.standard_rate),
+        soldQuantity: sales?.quantity ?? 0,
+        orderCount: sales?.orders.size ?? 0,
+        revenue: sales?.revenue ?? 0,
+        stock: stockByKey.get(key) ?? 0,
+        reorderPoint: 0,
+      }];
     });
-    const orderNumber = String(invoiceItem.parent ?? '');
-    if (orderNumber) {
-      const orders = invoiceOrdersBySku.get(sku) ?? new Set<string>();
-      orders.add(orderNumber);
-      invoiceOrdersBySku.set(sku, orders);
-    }
-  }
-
-  for (const orderItem of orderItems) {
-    const sku = String(orderItem.item_code ?? '');
-    if (!sku) continue;
-
-    const quantity = toNumber(orderItem.qty);
-    const amount = toNumber(orderItem.amount)
-      || toNumber(orderItem.base_amount)
-      || quantity * toNumber(orderItem.rate);
-    const current = orderedBySku.get(sku) ?? { quantity: 0, revenue: 0 };
-    orderedBySku.set(sku, {
-      quantity: current.quantity + quantity,
-      revenue: current.revenue + amount,
-    });
-    const orderNumber = String(orderItem.parent ?? '');
-    if (orderNumber) {
-      const orders = orderOrdersBySku.get(sku) ?? new Set<string>();
-      orders.add(orderNumber);
-      orderOrdersBySku.set(sku, orders);
-    }
-  }
-
-  try {
-    const reportResponse = await fetch(`${baseUrl}/api/method/frappe.desk.query_report.run`, {
-      method: 'POST',
-      headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({
-        report_name: 'Item-wise Sales Register',
-        filters: JSON.stringify({
-          company,
-          from_date: fromDate,
-          to_date: toDate,
-        }),
-        ignore_prepared_report: 'true',
-      }),
-      cache: 'no-store',
-    });
-
-    if (reportResponse.ok) {
-      const reportPayload = (await reportResponse.json()) as { message?: { result?: Array<Record<string, unknown>> } };
-
-      for (const row of reportPayload.message?.result ?? []) {
-        const sku = String(row.item_code ?? row.item ?? '');
-        const voucherNumber = String(row.voucher_no ?? row.sales_invoice ?? row.invoice ?? row.parent ?? row.reference_name ?? '');
-        const group = invoiceGroup.get(voucherNumber) ?? getGroup(row.customer_group) ?? getGroup(row.debit_to);
-        if (!sku || !group) continue;
-        const key = `${group}|${sku}`;
-
-        const quantity = toNumber(row.qty ?? row.invoiced_qty ?? row.stock_qty ?? row.total_qty ?? row.quantity);
-        const revenue = toNumber(row.amount)
-          || toNumber(row.base_net_amount)
-          || toNumber(row.net_amount)
-          || toNumber(row.base_amount)
-          || toNumber(row.total_amount)
-          || toNumber(row.net_total);
-        const current = reportSalesBySku.get(key) ?? { quantity: 0, revenue: 0 };
-        reportSalesBySku.set(key, {
-          quantity: current.quantity + quantity,
-          revenue: current.revenue + revenue,
-        });
-        if (voucherNumber) {
-          const orders = reportOrdersBySku.get(key) ?? new Set<string>();
-          orders.add(voucherNumber);
-          reportOrdersBySku.set(key, orders);
-        }
-      }
-    }
-  } catch {
-    // Use the resource endpoints when the ERP report is unavailable.
-  }
-
-  const hasReportSales = [...reportSalesBySku.values()].some((sales) => sales.quantity !== 0 || sales.revenue !== 0);
-  const hasInvoiceSales = [...soldBySku.values()].some((sales) => sales.quantity !== 0 || sales.revenue !== 0);
-
-  const itemBySku = new Map(items.map((item) => [String(item.item_code ?? item.name ?? ''), item]));
-  const groupSkuKeys = new Set([...stockByGroupSku.keys(), ...reportSalesBySku.keys()]);
-
-  return [...groupSkuKeys].flatMap((key) => {
-    const separator = key.indexOf('|');
-    const businessGroup = key.slice(0, separator);
-    const sku = key.slice(separator + 1);
-    const item = itemBySku.get(sku);
-    if (!item || Number(item.is_stock_item) !== 1) return [];
-    const sales = hasReportSales ? (reportSalesBySku.get(key) ?? { quantity: 0, revenue: 0 }) : hasInvoiceSales ? (soldBySku.get(sku) ?? { quantity: 0, revenue: 0 }) : (orderedBySku.get(sku) ?? { quantity: 0, revenue: 0 });
-    const reportOrderCount = reportOrdersBySku.get(key)?.size ?? 0;
-    const invoiceOrderCount = invoiceOrdersBySku.get(sku)?.size ?? 0;
-    const orderOrderCount = orderOrdersBySku.get(sku)?.size ?? 0;
-
-    return [{
-      sku,
-      name: String(item?.item_name ?? item?.name ?? sku),
-      category: String(item?.item_group ?? 'Chưa phân loại'),
-      businessGroup,
-      unitPrice: toNumber(item?.standard_rate),
-      soldQuantity: sales.quantity,
-      orderCount: reportOrderCount || invoiceOrderCount || orderOrderCount,
-      revenue: sales.revenue,
-      stock: stockByGroupSku.get(key) ?? 0,
-      reorderPoint: 0,
-    }];
   });
 }
+
 
 function formatChange(current: number, previous: number) {
   if (!previous) return 'Mới';
@@ -1586,71 +778,35 @@ function formatChange(current: number, previous: number) {
   return `${change >= 0 ? '+' : ''}${change.toFixed(1)}%`;
 }
 
-async function getErpList(doctype: string, fields: string[], filters: unknown[][] = [], limitPageLength = 20) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const response = await fetch(`${baseUrl}/api/method/frappe.client.get_list`, {
-    method: 'POST',
-    headers: { ...getErpHeaders(), 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      doctype,
-      fields: JSON.stringify(fields),
-      filters: JSON.stringify(filters),
-      limit_page_length: String(limitPageLength),
-    }),
-    cache: 'no-store',
-  });
-
-  if (!response.ok) {
-    throw new Error(`ERP list request failed for ${doctype}: ${response.status} ${response.statusText}`);
-  }
-
-  const payload = (await response.json()) as { message?: Array<Record<string, unknown>> };
-  return Array.isArray(payload.message) ? payload.message : [];
-}
-
-async function getErpCount(doctype: string) {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const response = await fetch(`${baseUrl}/api/method/frappe.client.get_count?doctype=${encodeURIComponent(doctype)}`, {
-    headers: getErpHeaders(),
-    cache: 'no-store',
-  });
-
-  if (!response.ok) {
-    throw new Error(`ERP count request failed for ${doctype}: ${response.status} ${response.statusText}`);
-  }
-
-  const payload = (await response.json()) as { message?: number | string };
-  return toNumber(payload.message);
-}
-
-async function getFrappeResourceSummary(): Promise<ErpDashboardPayload | null> {
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-
+async function getErpDashboardSummary(): Promise<ErpDashboardPayload> {
   const currentYear = new Date().getFullYear();
-  const [customerData, salesOrders, itemData, customerCount, itemCount, profitAndLoss, previousYearProfitAndLoss, monthlyReport, pipelineCounts, monthlyOrderComparison] = await Promise.all([
-    getErpList('Customer', ['name', 'customer_name'], [], 10).catch(() => []),
-    getErpList('Sales Order', ['name', 'status', 'grand_total'], [['docstatus', '!=', 2]], 20).catch(() => []),
-    getErpList('Item', ['name', 'item_group', 'standard_rate'], [], 20).catch(() => []),
-    getErpCount('Customer').catch(() => 0),
-    getErpCount('Item').catch(() => 0),
-    getProfitAndLossSummary(baseUrl, 'Yearly', currentYear),
-    getProfitAndLossSummary(baseUrl, 'Yearly', currentYear - 1),
-    getProfitAndLossSummary(baseUrl, 'Monthly'),
-    getErpPipelineData().catch(() => []),
-    getMonthlyOrderComparison(baseUrl).catch(() => []),
-  ]);
-
-  const validOrders = salesOrders.filter((order) => {
-    const status = String((order as Record<string, unknown>).status ?? '').toLowerCase();
-    return status !== 'cancelled' && status !== 'draft';
+  const optional = <T>(report: Promise<T>) => report.catch((error) => {
+    console.warn('ERP dashboard report unavailable:', error instanceof Error ? error.message : error);
+    return null;
   });
+  const [counts, profitAndLoss, previousYearProfitAndLoss, monthlyReport] = await Promise.all([
+    deriveFromErp(`dashboard-counts:${currentYear}`, ['Customer', 'Item', 'Sales Order'], (customers, items, orders) => {
+      const isBeforeThisYear = (document: ErpDoc) => String(document.creation ?? '') < `${currentYear}-01-01`;
+      return {
+        customerCount: customers.length,
+        previousCustomerCount: customers.filter(isBeforeThisYear).length,
+        itemCount: items.length,
+        previousItemCount: items.filter(isBeforeThisYear).length,
+        pipelineCounts: countOrdersByStatus(orders),
+        monthlyOrderComparison: countOrdersByMonth(orders, currentYear),
+        // Stands in for revenue only when the profit and loss report has never been available.
+        recentOrderRevenue: orders.filter((order) => Number(order.docstatus) !== 2).slice(0, 20)
+          .filter((order) => order.status !== 'Draft' && order.status !== 'Cancelled')
+          .reduce((sum, order) => sum + toNumber(order.grand_total), 0),
+      };
+    }),
+    optional(getProfitAndLossSummary('Yearly', currentYear)),
+    optional(getProfitAndLossSummary('Yearly', currentYear - 1)),
+    optional(getProfitAndLossSummary('Monthly', currentYear)),
+  ]);
+  const { customerCount, previousCustomerCount, itemCount, previousItemCount, pipelineCounts, monthlyOrderComparison, recentOrderRevenue } = counts;
 
-  const orderRevenue = validOrders.reduce<number>((sum, order) => {
-    const grandTotal = toNumber((order as Record<string, unknown>).grand_total);
-    return sum + grandTotal;
-  }, 0);
-
-  const revenue = profitAndLoss?.income || orderRevenue;
+  const revenue = profitAndLoss?.income || recentOrderRevenue;
   const profit = profitAndLoss?.profit || 0;
   const monthlyPerformance = monthlyReport?.monthlyPerformance ?? [];
   const latestMonth = [...monthlyPerformance].reverse().find((month) => month.revenue > 0) ?? monthlyPerformance[monthlyPerformance.length - 1];
@@ -1658,10 +814,6 @@ async function getFrappeResourceSummary(): Promise<ErpDashboardPayload | null> {
   const monthlyRevenueChange = latestMonth && previousMonth?.revenue
     ? ((latestMonth.revenue - previousMonth.revenue) / previousMonth.revenue) * 100
     : 0;
-  const [previousCustomerCount, previousItemCount] = await Promise.all([
-    getCountBefore(baseUrl, 'Customer', `${currentYear}-01-01`).catch(() => 0),
-    getCountBefore(baseUrl, 'Item', `${currentYear}-01-01`).catch(() => 0),
-  ]);
   const revenueChange = profitAndLoss && previousYearProfitAndLoss?.income
     ? ((profitAndLoss.income - previousYearProfitAndLoss.income) / Math.abs(previousYearProfitAndLoss.income)) * 100
     : 0;
@@ -1701,135 +853,32 @@ async function getFrappeResourceSummary(): Promise<ErpDashboardPayload | null> {
   };
 }
 
-async function getErpDashboardDataUncached(): Promise<ErpDashboardPayload | null> {
-  const { apiUrl, enabled } = getErpConfig();
-
-  if (!enabled || !apiUrl) {
-    return null;
-  }
-
+export async function getErpDashboardData(): Promise<ErpDashboardPayload | null> {
   try {
-    const connection = await checkErpConnection();
-    if (!connection.connected) {
-      console.warn('ERP dashboard skipped because connection is not authorized:', connection.status, connection.httpStatus ?? '');
-      return null;
-    }
-
-    if (apiUrl.includes('gusaz.com')) {
-      return await getFrappeResourceSummary();
-    }
-
-    const res = await fetch(apiUrl, {
-      headers: getErpHeaders(),
-      next: { revalidate: 60 },
-    });
-
-    if (!res.ok) {
-      console.error('ERP API request failed', res.status, res.statusText);
-      return null;
-    }
-
-    const payload = (await res.json()) as ErpDashboardPayload;
-
-    return {
-      modules: payload.modules ?? dashboardData.modules,
-      metrics: normalizeMetrics(payload),
-      revenueBars: normalizeRevenueBars(payload),
-      aiMessages: normalizeAiMessages(payload),
-      pipeline: normalizePipeline(payload),
-    };
+    return await getErpDashboardSummary();
   } catch (error) {
-    console.error('ERP API sync error:', error);
+    console.error('ERP dashboard data unavailable:', error instanceof Error ? error.message : error);
     return null;
   }
 }
 
-// Stale-while-revalidate cache for ERP reads: fresh results are served for ERP_CACHE_FRESH_MS,
-// older ones are served instantly while a background refresh runs, and identical in-flight
-// requests share one ERP call. Empty results (null/[]) and errors are never cached.
-const ERP_CACHE_FRESH_MS = 2 * 60 * 1000;
-const ERP_CACHE_STALE_MS = 30 * 60 * 1000;
-const erpReadCache = new Map<string, { value: unknown; fetchedAt: number }>();
-const erpInFlight = new Map<string, Promise<unknown>>();
-
-function isCacheable(value: unknown) {
-  return value !== null && value !== undefined && !(Array.isArray(value) && value.length === 0);
+export function getErpCustomers(): Promise<ErpDoc[]> {
+  return getErpDocuments('Customer');
 }
 
-function refreshErpCache<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const pending = erpInFlight.get(key);
-  if (pending) return pending as Promise<T>;
-
-  const request = load()
-    .then((value) => {
-      if (isCacheable(value)) erpReadCache.set(key, { value, fetchedAt: Date.now() });
-      return value;
-    })
-    .finally(() => erpInFlight.delete(key));
-  erpInFlight.set(key, request);
-  return request;
+// Addresses linked to customers, one row per (address, linked customer).
+export function getErpCustomerAddresses() {
+  return deriveFromErp('customer-addresses', ['Address'], (addresses) =>
+    addresses.flatMap(({ rows, ...address }) => (rows ?? []).map((link): Record<string, unknown> => ({ ...address, link_name: link.link_name }))));
 }
 
-function cachedErpRead<T>(key: string, load: () => Promise<T>): Promise<T> {
-  const cached = erpReadCache.get(key);
-  const age = cached ? Date.now() - cached.fetchedAt : Infinity;
-
-  if (cached && age < ERP_CACHE_FRESH_MS) {
-    return Promise.resolve(cached.value as T);
-  }
-
-  if (cached && age < ERP_CACHE_STALE_MS) {
-    refreshErpCache(key, load).catch((error) => console.warn('ERP background refresh failed:', key, error));
-    return Promise.resolve(cached.value as T);
-  }
-
-  return refreshErpCache(key, load);
+export function getErpSalesInvoices(): Promise<ErpDoc[]> {
+  return deriveFromErp('submitted-invoices', ['Sales Invoice'], (invoices) => invoices.filter((invoice) => Number(invoice.docstatus) === 1));
 }
 
-export function getErpCustomers(...args: Parameters<typeof getErpCustomersUncached>): ReturnType<typeof getErpCustomersUncached> {
-  return cachedErpRead(`getErpCustomers:${JSON.stringify(args)}`, () => getErpCustomersUncached(...args)) as ReturnType<typeof getErpCustomersUncached>;
+export function getErpSalesOrders(): Promise<ErpDoc[]> {
+  return deriveFromErp('active-orders', ['Sales Order'], (orders) => orders.filter((order) => Number(order.docstatus) !== 2));
 }
-
-export function getErpCustomerAddresses(): ReturnType<typeof getErpCustomerAddressesUncached> {
-  return cachedErpRead('getErpCustomerAddresses', getErpCustomerAddressesUncached) as ReturnType<typeof getErpCustomerAddressesUncached>;
-}
-
-export function getErpSalesInvoices(...args: Parameters<typeof getErpSalesInvoicesUncached>): ReturnType<typeof getErpSalesInvoicesUncached> {
-  return cachedErpRead(`getErpSalesInvoices:${JSON.stringify(args)}`, () => getErpSalesInvoicesUncached(...args)) as ReturnType<typeof getErpSalesInvoicesUncached>;
-}
-
-export function getErpSalesOrders(...args: Parameters<typeof getErpSalesOrdersUncached>): ReturnType<typeof getErpSalesOrdersUncached> {
-  return cachedErpRead(`getErpSalesOrders:${JSON.stringify(args)}`, () => getErpSalesOrdersUncached(...args)) as ReturnType<typeof getErpSalesOrdersUncached>;
-}
-
-export function getErpPipelineData(...args: Parameters<typeof getErpPipelineDataUncached>): ReturnType<typeof getErpPipelineDataUncached> {
-  return cachedErpRead(`getErpPipelineData:${JSON.stringify(args)}`, () => getErpPipelineDataUncached(...args)) as ReturnType<typeof getErpPipelineDataUncached>;
-}
-
-export function getErpFashionPipelineData(...args: Parameters<typeof getErpFashionPipelineDataUncached>): ReturnType<typeof getErpFashionPipelineDataUncached> {
-  return cachedErpRead(`getErpFashionPipelineData:${JSON.stringify(args)}`, () => getErpFashionPipelineDataUncached(...args)) as ReturnType<typeof getErpFashionPipelineDataUncached>;
-}
-
-export function getErpFashionMonthlyComparison(...args: Parameters<typeof getErpFashionMonthlyComparisonUncached>): ReturnType<typeof getErpFashionMonthlyComparisonUncached> {
-  return cachedErpRead(`getErpFashionMonthlyComparison:${JSON.stringify(args)}`, () => getErpFashionMonthlyComparisonUncached(...args)) as ReturnType<typeof getErpFashionMonthlyComparisonUncached>;
-}
-
-export function getErpFabricProgress(...args: Parameters<typeof getErpFabricProgressUncached>): ReturnType<typeof getErpFabricProgressUncached> {
-  return cachedErpRead(`getErpFabricProgress:${JSON.stringify(args)}`, () => getErpFabricProgressUncached(...args)) as ReturnType<typeof getErpFabricProgressUncached>;
-}
-
-export function getErpFabricMonthlyComparison(...args: Parameters<typeof getErpFabricMonthlyComparisonUncached>): ReturnType<typeof getErpFabricMonthlyComparisonUncached> {
-  return cachedErpRead(`getErpFabricMonthlyComparison:${JSON.stringify(args)}`, () => getErpFabricMonthlyComparisonUncached(...args)) as ReturnType<typeof getErpFabricMonthlyComparisonUncached>;
-}
-
-export function getErpProductAnalysis(...args: Parameters<typeof getErpProductAnalysisUncached>): ReturnType<typeof getErpProductAnalysisUncached> {
-  return cachedErpRead(`getErpProductAnalysis:${JSON.stringify(args)}`, () => getErpProductAnalysisUncached(...args)) as ReturnType<typeof getErpProductAnalysisUncached>;
-}
-
-export function getErpDashboardData(...args: Parameters<typeof getErpDashboardDataUncached>): ReturnType<typeof getErpDashboardDataUncached> {
-  return cachedErpRead(`getErpDashboardData:${JSON.stringify(args)}`, () => getErpDashboardDataUncached(...args)) as ReturnType<typeof getErpDashboardDataUncached>;
-}
-
 
 export type ErpOutstandingSummary = {
   total: number;
@@ -1840,49 +889,51 @@ export type ErpOutstandingSummary = {
 };
 
 // Unpaid balance of submitted Sales or Purchase Invoices, split by due date (Vietnam time).
-// Null when ERP is off or refuses the doctype, so the dashboard can say the data is missing.
-async function getErpOutstandingInvoicesUncached(doctype: 'Sales Invoice' | 'Purchase Invoice'): Promise<ErpOutstandingSummary | null> {
-  const { enabled } = getErpConfig();
-  if (!enabled) return null;
-
-  const baseUrl = (process.env.ERP_API_URL || 'https://gusaz.com').replace(/\/$/, '');
-  const fields = ['name', 'outstanding_amount', 'due_date'];
-  const filters = [['docstatus', '=', 1], ['outstanding_amount', '>', 0]];
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
-
-  await ensureErpSessionCookie();
-
-  const summary: ErpOutstandingSummary = { total: 0, overdue: 0, inTerm: 0, count: 0, overdueCount: 0 };
-  const pageSize = 5000;
-
-  for (let offset = 0; offset < 50000; offset += pageSize) {
-    const response = await fetchWithErpRetry(`${baseUrl}/api/resource/${encodeURIComponent(doctype)}?fields=${encodeURIComponent(JSON.stringify(fields))}&filters=${encodeURIComponent(JSON.stringify(filters))}&limit_page_length=${pageSize}&limit_start=${offset}`, {
-      headers: getErpHeaders(),
-      cache: 'no-store',
-    });
-    if (!response.ok) return null;
-
-    const payload = (await response.json()) as { data?: Array<Record<string, unknown>> };
-    const page = Array.isArray(payload.data) ? payload.data : [];
-    for (const invoice of page) {
-      const amount = toNumber(invoice.outstanding_amount);
-      if (amount <= 0) continue;
-      const due = String(invoice.due_date ?? '');
-      summary.total += amount;
-      summary.count += 1;
-      if (due && due < today) {
-        summary.overdue += amount;
-        summary.overdueCount += 1;
-      } else {
-        summary.inTerm += amount;
-      }
+export async function getErpOutstandingInvoices(doctype: 'Sales Invoice' | 'Purchase Invoice'): Promise<ErpOutstandingSummary> {
+  // Only the unpaid invoices are saved; "overdue" is decided when read, so it stays right overnight.
+  const invoices = await readErpSnapshot(`outstanding:${doctype}`, OUTSTANDING_MAX_AGE_MS, async () => {
+    const pageSize = 5000;
+    const unpaid: Array<{ amount: number; due: string }> = [];
+    for (let start = 0; ; start += pageSize) {
+      const page = await listErpRows(doctype, {
+        fields: ['name', 'outstanding_amount', 'due_date'],
+        filters: [['docstatus', '=', 1], ['outstanding_amount', '>', 0]],
+        orderBy: 'name asc',
+        limit: pageSize,
+        start,
+      });
+      unpaid.push(...page.map((invoice) => ({ amount: toNumber(invoice.outstanding_amount), due: String(invoice.due_date ?? '') })));
+      if (page.length < pageSize) return unpaid;
     }
-    if (page.length < pageSize) break;
-  }
+  });
 
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).format(new Date());
+  const summary: ErpOutstandingSummary = { total: 0, overdue: 0, inTerm: 0, count: 0, overdueCount: 0 };
+  for (const { amount, due } of invoices) {
+    summary.total += amount;
+    summary.count += 1;
+    if (due && due < today) {
+      summary.overdue += amount;
+      summary.overdueCount += 1;
+    } else {
+      summary.inTerm += amount;
+    }
+  }
   return summary;
 }
 
-export function getErpOutstandingInvoices(...args: Parameters<typeof getErpOutstandingInvoicesUncached>): ReturnType<typeof getErpOutstandingInvoicesUncached> {
-  return cachedErpRead(`getErpOutstandingInvoices:${JSON.stringify(args)}`, () => getErpOutstandingInvoicesUncached(...args)) as ReturnType<typeof getErpOutstandingInvoicesUncached>;
+// Reports the background job keeps warm, so opening a page finds them ready.
+export async function refreshErpReports() {
+  const year = new Date().getFullYear();
+  const reports: Array<() => Promise<unknown>> = [
+    () => getErpOutstandingInvoices('Sales Invoice'),
+    () => getErpOutstandingInvoices('Purchase Invoice'),
+    () => getProfitAndLossSummary('Yearly', year),
+    () => getProfitAndLossSummary('Yearly', year - 1),
+    () => getProfitAndLossSummary('Monthly', year),
+  ];
+  for (const report of reports) {
+    if (isErpPaused()) return;
+    await report().catch((error) => console.warn('ERP report failed:', error instanceof Error ? error.message : error));
+  }
 }

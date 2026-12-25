@@ -1,30 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getErpFashionMonthlyComparison, getErpFashionPipelineData } from '@/lib/erp';
 
-const CACHE_TTL = 5 * 60 * 1000;
-const responseCache = new Map<string, { expiresAt: number; value: unknown }>();
-const pendingRequests = new Map<string, Promise<unknown>>();
-
-async function getCached<T>(key: string, loader: () => Promise<T>) {
-  const cached = responseCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) return cached.value as T;
-
-  const pending = pendingRequests.get(key);
-  if (pending) return pending as Promise<T>;
-
-  const request = loader().then((value) => {
-    responseCache.set(key, { expiresAt: Date.now() + CACHE_TTL, value });
-    pendingRequests.delete(key);
-    return value;
-  }).catch((error) => {
-    pendingRequests.delete(key);
-    throw error;
-  });
-
-  pendingRequests.set(key, request);
-  return request;
-}
-
 function getDateRange(request: NextRequest) {
   const requestedYear = Number(request.nextUrl.searchParams.get('year') ?? new Date().getFullYear());
   const year = Number.isFinite(requestedYear) && requestedYear > 2000 ? requestedYear : new Date().getFullYear();
@@ -44,8 +20,8 @@ export async function GET(request: NextRequest) {
     const { fromDate, toDate, year } = getDateRange(request);
     const progressOnly = request.nextUrl.searchParams.get('progressOnly') === '1';
     const comparisonOnly = request.nextUrl.searchParams.get('comparisonOnly') === '1';
-    const pipeline = comparisonOnly ? [] : await getCached(`fashion-progress:${fromDate}:${toDate}`, () => getErpFashionPipelineData(fromDate, toDate));
-    const comparison = progressOnly ? [] : await getCached(`fashion-comparison:${year}`, () => getErpFashionMonthlyComparison(year));
+    const pipeline = comparisonOnly ? [] : await getErpFashionPipelineData(fromDate, toDate);
+    const comparison = progressOnly ? [] : await getErpFashionMonthlyComparison(year);
     return NextResponse.json({ fromDate, toDate, year, pipeline, comparison });
   } catch (error) {
     console.error('Pipeline ERP API error:', error);

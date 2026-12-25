@@ -365,8 +365,16 @@ export default function DashboardOverview({ erpData }: { erpData: ErpDashboardPa
     return () => { ignore = true; };
   }, [year, reloadKey]);
 
-  const reload = () => setReloadKey((value) => value + 1);
-  const stamp = <CardFooter loadedAt={loadedAt} onReload={reload} />;
+  // Asks for new ERP orders first (at most once a minute company-wide), then reads the figures again.
+  const [reloading, setReloading] = useState(false);
+  const reload = async () => {
+    if (reloading) return;
+    setReloading(true);
+    await fetch('/api/erp-sync', { method: 'POST' }).catch(() => undefined);
+    setReloading(false);
+    setReloadKey((value) => value + 1);
+  };
+  const stamp = <CardFooter loadedAt={loadedAt} erpSyncedAt={finance?.erpSyncedAt ?? null} reloading={reloading} onReload={reload} />;
 
   const totals = chartData.reduce((sum, item) => ({
     revenue: sum.revenue + item.revenue,
@@ -608,11 +616,14 @@ function CardHead({ title, unit, actions }: { title: string; unit?: string; acti
   );
 }
 
-function CardFooter({ loadedAt, onReload }: { loadedAt: Date | null; onReload: () => void }) {
+function CardFooter({ loadedAt, erpSyncedAt, reloading, onReload }: { loadedAt: Date | null; erpSyncedAt: string | null; reloading: boolean; onReload: () => void }) {
+  const syncedAt = erpSyncedAt ? new Date(erpSyncedAt) : loadedAt;
+  // The date is shown only when the figures are not from today.
+  const isToday = syncedAt?.toDateString() === loadedAt?.toDateString();
   return (
     <footer className="db-card-foot">
-      Số liệu tính đến: {loadedAt ? loadedAt.toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' }) : '...'}
-      <button type="button" onClick={onReload}>Tải lại</button>
+      Số liệu tính đến: {syncedAt ? syncedAt.toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', ...(isToday ? {} : { day: '2-digit', month: '2-digit' }) }) : '...'}
+      <button type="button" onClick={onReload} disabled={reloading}>{reloading ? 'Đang tải...' : 'Tải lại'}</button>
     </footer>
   );
 }

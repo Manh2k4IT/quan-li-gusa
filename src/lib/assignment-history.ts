@@ -1,6 +1,7 @@
 import type { Prisma } from '@/generated/prisma/client';
 import { prisma } from '@/lib/prisma';
 import { getCustomerDirectory, sumOrdersBetween } from '@/lib/customer-directory';
+import { requireFreshErpOrders } from '@/lib/erp-mirror';
 
 // Why a period's result was recorded: it ran to its end, or a manager replaced or removed it early.
 export type AssignmentOutcome = 'completed' | 'reassigned' | 'removed';
@@ -52,9 +53,11 @@ export async function recordAssignmentResults(where: Prisma.CustomerAssignmentWh
 }
 
 // The day after a period ends, the customer stops being assigned. Only assignments whose result is
-// already stored are released, so a failed ERP read leaves them in place for the next run.
+// already stored are released, so outdated ERP orders leave them in place for the next run.
 export async function closeEndedAssignments() {
   const today = vnToday();
+  if (!await prisma.customerAssignment.count({ where: { periodEnd: { lt: today } } })) return 0;
+  await requireFreshErpOrders();
   await recordAssignmentResults({ periodEnd: { lt: today } }, 'completed');
 
   const ended = await prisma.customerAssignment.findMany({ where: { periodEnd: { lt: today } }, select: { id: true, customerKey: true, saleId: true, periodStart: true, periodEnd: true } });

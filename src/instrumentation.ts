@@ -12,12 +12,17 @@ export async function register() {
 
   const { closeEndedAssignmentsSafely } = await import('@/lib/assignment-history');
   const { runZaloJobs } = await import('@/lib/zalo-progress');
+  const { ERP_JOB_INTERVAL_MS, runErpJobs } = await import('@/lib/erp-jobs');
   const zaloEnabled = process.env.ZALO_NOTIFY_ENABLED !== 'false';
 
   const tick = async () => {
     await closeEndedAssignmentsSafely();
     if (zaloEnabled) await runZaloJobs();
   };
+
+  // Copies changed ERP documents into the database; everything else reads that copy.
+  setTimeout(() => void runErpJobs(), 5_000).unref();
+  setInterval(() => void runErpJobs(), ERP_JOB_INTERVAL_MS).unref();
 
   setTimeout(() => void tick(), 60_000).unref();
   setInterval(() => void tick(), BACKGROUND_JOB_INTERVAL_MS).unref();

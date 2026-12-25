@@ -3,13 +3,16 @@ import { cookies } from 'next/headers';
 import { getSession } from '@/lib/auth';
 import { PAYMENT_TARGET_ACCOUNTS } from '@/lib/cash-vouchers';
 import { getErpOutstandingInvoices } from '@/lib/erp';
+import { getErpSalesSyncedAt } from '@/lib/erp-mirror';
 import { prisma } from '@/lib/prisma';
 
 // Dashboard money figures: ERP receivables/payables plus the cash flow recorded as Phiếu thu chi.
 export type DashboardFinance = {
   year: number;
-  receivables: Awaited<ReturnType<typeof getErpOutstandingInvoices>>;
-  payables: Awaited<ReturnType<typeof getErpOutstandingInvoices>>;
+  // When orders and invoices were last copied from ERP.
+  erpSyncedAt: string | null;
+  receivables: Awaited<ReturnType<typeof getErpOutstandingInvoices>> | null;
+  payables: Awaited<ReturnType<typeof getErpOutstandingInvoices>> | null;
   cash: {
     // Balance of every voucher to date, by how the money moved.
     cashOnHand: number;
@@ -52,7 +55,8 @@ export async function GET(request: Request) {
   const yearStart = new Date(Date.UTC(year, 0, 1) - VIETNAM_OFFSET_MS);
   const yearEnd = new Date(Date.UTC(year + 1, 0, 1) - VIETNAM_OFFSET_MS);
 
-  const [receivables, payables, balances, vouchers] = await Promise.all([
+  const [erpSyncedAt, receivables, payables, balances, vouchers] = await Promise.all([
+    getErpSalesSyncedAt(),
     settle(getErpOutstandingInvoices('Sales Invoice')),
     settle(getErpOutstandingInvoices('Purchase Invoice')),
     prisma.cashVoucher.groupBy({ by: ['kind', 'paymentMethod'], _sum: { amount: true } }),
@@ -91,6 +95,7 @@ export async function GET(request: Request) {
 
   const payload: DashboardFinance = {
     year,
+    erpSyncedAt: erpSyncedAt?.toISOString() ?? null,
     receivables,
     payables,
     cash: {

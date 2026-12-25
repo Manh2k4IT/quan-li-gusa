@@ -346,3 +346,30 @@ model Document {
   @@index([orgId])
   @@index([ownerId])
 }
+
+// Local copy of ERP documents, kept up to date by the background sync. Screens read this, never ERP.
+model ErpDocument {
+  doctype  String
+  name     String
+  // ERP's own timestamp text, e.g. "2026-12-24 10:00:00.123456"; compares correctly as a string.
+  modified String
+  data     String
+
+  @@id([doctype, name])
+}
+
+model ErpSyncState {
+  doctype    String    @id
+  // Newest "modified" already copied; the next sync asks only for documents changed since then.
+  cursor     String    @default("")
+  lastSyncAt DateTime?
+  lastFullAt DateTime?
+  lastError  String    @default("")
+}
+
+// Last good result of ERP reports that cannot be computed from the copied documents.
+model ErpSnapshot {
+  key       String   @id
+  value     String
+  fetchedAt DateTime
+}
