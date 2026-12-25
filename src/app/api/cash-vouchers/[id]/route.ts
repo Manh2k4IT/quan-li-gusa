@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { getSession } from '@/lib/auth';
 import { cashVoucherAccess } from '@/lib/cash-voucher-access';
 import { prisma } from '@/lib/prisma';
-import { VoucherInputError, assertCashAccess, canDeleteVouchers, editBlockReason, validateVoucher } from '@/lib/cash-vouchers';
+import { VoucherInputError, assertAccountAccess, canDeleteVouchers, editBlockReason, validateVoucher } from '@/lib/cash-vouchers';
 
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   const session = getSession(await cookies());
@@ -11,7 +11,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
 
   const { id } = await params;
   // A voucher this session cannot see is reported as missing.
-  const { cashCode, visible } = await cashVoucherAccess(session);
+  const { accountCodes, visible } = await cashVoucherAccess(session);
   const voucher = await prisma.cashVoucher.findFirst({ where: { AND: [{ id }, visible] } });
   if (!voucher) return NextResponse.json({ message: 'Không tìm thấy phiếu này.' }, { status: 404 });
 
@@ -22,7 +22,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
   try {
     // A voucher keeps its kind: the number (PT-/PC-) depends on it.
     fields = validateVoucher({ ...(await request.json()), kind: voucher.kind });
-    assertCashAccess(fields, cashCode, voucher);
+    assertAccountAccess(fields, accountCodes, voucher);
   } catch (error) {
     const message = error instanceof VoucherInputError ? error.message : 'Dữ liệu không hợp lệ.';
     return NextResponse.json({ message }, { status: 400 });

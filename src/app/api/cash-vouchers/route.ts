@@ -6,7 +6,8 @@ import { prisma } from '@/lib/prisma';
 import {
   VoucherInputError,
   accountListsFor,
-  assertCashAccess,
+  assertAccountAccess,
+  canAssignAccounts,
   canDeleteVouchers,
   canEditAnytime,
   nextVoucherCode,
@@ -19,21 +20,21 @@ export async function GET() {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
-  const { cashCode, visible } = await cashVoucherAccess(session);
+  const { accountCodes, visible } = await cashVoucherAccess(session);
   const vouchers = await prisma.cashVoucher.findMany({ where: visible, orderBy: [{ createdAt: 'desc' }, { code: 'desc' }] });
 
-  return NextResponse.json({ vouchers, canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...accountListsFor(cashCode) }, { headers: { 'Cache-Control': 'no-store' } });
+  return NextResponse.json({ vouchers, canAssign: canAssignAccounts(session.role), canDelete: canDeleteVouchers(session.role), editAnytime: canEditAnytime(session.role), ownerKey: voucherOwnerKey(session), ...accountListsFor(accountCodes) }, { headers: { 'Cache-Control': 'no-store' } });
 }
 
 export async function POST(request: Request) {
   const session = getSession(await cookies());
   if (!session) return NextResponse.json({ message: 'Unauthorized' }, { status: 401 });
 
-  const { category, cashCode } = await cashVoucherAccess(session);
+  const { category, accountCodes } = await cashVoucherAccess(session);
   let fields;
   try {
     fields = validateVoucher(await request.json());
-    assertCashAccess(fields, cashCode);
+    assertAccountAccess(fields, accountCodes);
   } catch (error) {
     const message = error instanceof VoucherInputError ? error.message : 'Dữ liệu không hợp lệ.';
     return NextResponse.json({ message }, { status: 400 });

@@ -13,10 +13,14 @@ const adapter = new PrismaBetterSqlite3({
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;
+  prismaClass: typeof PrismaClient | undefined;
 };
 
+// The dev server keeps one client across reloads, but not one made before `prisma generate` changed the schema.
+const cached = globalForPrisma.prismaClass === PrismaClient ? globalForPrisma.prisma : undefined;
+
 export const prisma =
-  globalForPrisma.prisma ??
+  cached ??
   new PrismaClient({
     adapter,
     log: ['error', 'warn'],
@@ -24,4 +28,5 @@ export const prisma =
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;
+  globalForPrisma.prismaClass = PrismaClient;
 }

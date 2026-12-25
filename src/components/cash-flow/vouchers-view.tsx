@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import AccountPicker, { toPickerAccounts } from '@/components/cash-flow/account-picker';
 import CustomerSuggest from '@/components/cash-flow/customer-suggest';
+import PermissionsButton from '@/components/cash-flow/permissions-dialog';
 import { Icon } from '@/components/icons';
 import {
   CashFlowHeader,
   DateRangeFilter,
   Pager,
+  backdropClose,
   formatDay,
   formatMoney,
   inRange,
@@ -43,24 +45,6 @@ const REQUIRED: [keyof FormState, string][] = [
   ['orderCode', 'mã đơn hàng'],
   ['amount', 'số tiền'],
 ];
-
-// Backdrop click closes a dialog only when both the press and the release land outside its box,
-// so selecting text or clicking a gap / the scrollbar inside the form never closes it.
-const outsideBox = (element: HTMLElement, x: number, y: number) => {
-  const box = element.getBoundingClientRect();
-  return x < box.left || x > box.right || y < box.top || y > box.bottom;
-};
-const onBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => event.target === event.currentTarget && outsideBox(event.currentTarget, event.clientX, event.clientY);
-const backdropClose = {
-  onMouseDown: (event: React.MouseEvent<HTMLDialogElement>) => {
-    event.currentTarget.dataset.pressedOutside = onBackdrop(event) ? '1' : '';
-  },
-  onClick: (event: React.MouseEvent<HTMLDialogElement>) => {
-    const dialog = event.currentTarget;
-    if (dialog.dataset.pressedOutside && onBackdrop(event)) dialog.close();
-    dialog.dataset.pressedOutside = '';
-  },
-};
 
 // "Còn 11 giờ 05 phút" for the time left to edit a voucher.
 const formatLeft = (ms: number) => {
@@ -212,7 +196,9 @@ export default function CashVouchersView() {
 
   return (
     <main className="workspace-page cf-page">
-      <CashFlowHeader title="Phiếu thu chi" subtitle="Lập phiếu thu tiền vào, phiếu chi tiền ra và xem các phiếu đã lập." />
+      <CashFlowHeader title="Phiếu thu chi" subtitle="Lập phiếu thu tiền vào, phiếu chi tiền ra và xem các phiếu đã lập.">
+        {data?.canAssign ? <PermissionsButton /> : null}
+      </CashFlowHeader>
 
       <div className="cf-actions">
         <button className="cf-action is-in" type="button" onClick={() => openCreate('thu')} disabled={!data}>

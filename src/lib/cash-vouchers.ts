@@ -200,36 +200,65 @@ export const ACCOUNT_LISTS = {
   companyBankAccounts: COMPANY_BANK_ACCOUNTS,
 };
 
-// Someone assigned to a store (Phân loại in Quản lý người dùng) uses only that store's cash account.
-// "Tổng điều hành" and "Chưa phân loại" are not tied to a store and use them all.
-const CATEGORY_CASH_CODES: Record<string, string> = {
-  'Kho vải Quận 4': '1111.02',
-  'Thời trang Quận 4': '1111.03',
-  'Kho vải Bến Thành': '1111.04',
+// The cash (111x) and bank (112x) accounts, which the CEO can hand out per person.
+export const MONEY_ACCOUNT_CODES = SOURCE_ACCOUNTS.map((account) => account.code);
+const BANK_CODES = MONEY_ACCOUNT_CODES.filter((code) => !isCashAccount(code));
+
+// User.cashAccounts: a JSON list of account codes, or null when the CEO has not set any.
+export function parseAccountCodes(value?: string | null): string[] | null {
+  if (!value) return null;
+  const codes: unknown = JSON.parse(value);
+  return Array.isArray(codes) ? MONEY_ACCOUNT_CODES.filter((code) => codes.includes(code)) : null;
+}
+
+// Without a list from the CEO, someone assigned to a store (Phân loại in Quản lý người dùng) uses only that store's
+// cash account and any bank account, and sees the vouchers of the store's own accounts below (banks: see the units
+// in COMPANY_BANK_ACCOUNTS). "Tổng điều hành" and "Chưa phân loại" are not tied to a store and use them all.
+const CATEGORY_ACCOUNTS: Record<string, { cash: string; banks: string[] }> = {
+  'Kho vải Quận 4': { cash: '1111.02', banks: ['1121.02', '1121.07'] },
+  'Thời trang Quận 4': { cash: '1111.03', banks: [] },
+  'Kho vải Bến Thành': { cash: '1111.04', banks: ['1121.04'] },
 };
-export const cashCodeOfCategory = (category?: string | null) => CATEGORY_CASH_CODES[category ?? ''] ?? null;
 
-// Bank and other non-cash accounts are never restricted.
-const mayUseAccount = (value: string, cashCode: string | null) => !cashCode || !isCashAccount(value) || value.split(' - ')[0] === cashCode;
+// Accounts a category may put on a voucher, or null when it may use all.
+export function usableAccountCodes(category: string): string[] | null {
+  const store = CATEGORY_ACCOUNTS[category];
+  return store ? [store.cash, ...BANK_CODES] : null;
+}
 
-export const accountListsFor = (cashCode: string | null) => ({
+// Accounts whose vouchers a category sees.
+export function defaultAccountCodes(category: string): string[] {
+  if (category === 'Tổng điều hành') return MONEY_ACCOUNT_CODES;
+  const store = CATEGORY_ACCOUNTS[category];
+  return store ? [store.cash, ...store.banks] : [];
+}
+
+// Only cash and bank accounts are ever restricted.
+const mayUseAccount = (value: string, codes: string[] | null) => {
+  const code = value.split(' - ')[0];
+  return !codes || !MONEY_ACCOUNT_CODES.includes(code) || codes.includes(code);
+};
+
+export const accountListsFor = (codes: string[] | null) => ({
   ...ACCOUNT_LISTS,
-  sourceAccounts: SOURCE_ACCOUNTS.filter((account) => mayUseAccount(account.value, cashCode)),
-  targetAccounts: TARGET_ACCOUNTS.filter((value) => mayUseAccount(value, cashCode)),
+  sourceAccounts: SOURCE_ACCOUNTS.filter((account) => mayUseAccount(account.value, codes)),
+  targetAccounts: TARGET_ACCOUNTS.filter((value) => mayUseAccount(value, codes)),
+  companyBankAccounts: COMPANY_BANK_ACCOUNTS.filter((account) => mayUseAccount(account.value, codes)),
 });
 
-type VoucherAccounts = { sourceAccount: string; targetAccount: string };
+type VoucherAccounts = { sourceAccount: string; targetAccount: string; companyBankAccount: string };
 
-// When editing, an account the voucher already had may stay even if it belongs to another store.
-export function assertCashAccess(fields: VoucherAccounts, cashCode: string | null, saved?: VoucherAccounts) {
-  for (const field of ['sourceAccount', 'targetAccount'] as const) {
-    if (!mayUseAccount(fields[field], cashCode) && fields[field] !== currentAccount(saved?.[field] ?? '')) {
-      fail('Bạn chỉ được dùng tài khoản tiền mặt của nơi mình được gán.');
+// When editing, an account the voucher already had may stay even if this person may not pick it.
+export function assertAccountAccess(fields: VoucherAccounts, codes: string[] | null, saved?: VoucherAccounts) {
+  for (const field of ['sourceAccount', 'targetAccount', 'companyBankAccount'] as const) {
+    if (!mayUseAccount(fields[field], codes) && fields[field] !== currentAccount(saved?.[field] ?? '')) {
+      fail('Bạn chỉ được dùng tài khoản tiền mặt và ngân hàng mình được phân quyền.');
     }
   }
 }
 
 // Who sees which voucher is decided in cash-voucher-access.ts; only the CEO and Kế toán trưởng can delete one.
+export const canAssignAccounts = (role: Role) => role === 'CEO';
 export const canDeleteVouchers = (role: Role) => role === 'CEO' || role === 'CHIEF_ACCOUNTANT';
 export const voucherOwnerKey = (session: SessionUser) => session.id || session.email;
 

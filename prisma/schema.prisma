@@ -31,6 +31,8 @@ model User {
   avatar       String?
   role         Role
   category     String        @default("Chưa phân loại")
+  // JSON list of the cash / bank account codes the CEO gave this person; null follows the category.
+  cashAccounts String?
   orgId        String
   organization Organization  @relation(fields: [orgId], references: [id])
   createdAt    DateTime      @default(now())

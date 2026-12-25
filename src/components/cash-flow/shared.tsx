@@ -31,6 +31,8 @@ export type ApiAccount = { group?: string; icon?: string; code: string; name: st
 
 export type CashVoucherPayload = {
   vouchers: CashVoucher[];
+  // Only the CEO hands out accounts (Phân quyền).
+  canAssign: boolean;
   canDelete: boolean;
   // CEO, Quản lý and Kế toán trưởng edit any voucher at any time; others only their own within 12 hours.
   editAnytime: boolean;
@@ -41,6 +43,24 @@ export type CashVoucherPayload = {
   targetAccounts: string[];
   paymentTargetAccounts: ApiAccount[];
   companyBankAccounts: ApiAccount[];
+};
+
+// Backdrop click closes a dialog only when both the press and the release land outside its box,
+// so selecting text or clicking a gap / the scrollbar inside the form never closes it.
+const outsideBox = (element: HTMLElement, x: number, y: number) => {
+  const box = element.getBoundingClientRect();
+  return x < box.left || x > box.right || y < box.top || y > box.bottom;
+};
+const onBackdrop = (event: React.MouseEvent<HTMLDialogElement>) => event.target === event.currentTarget && outsideBox(event.currentTarget, event.clientX, event.clientY);
+export const backdropClose = {
+  onMouseDown: (event: React.MouseEvent<HTMLDialogElement>) => {
+    event.currentTarget.dataset.pressedOutside = onBackdrop(event) ? '1' : '';
+  },
+  onClick: (event: React.MouseEvent<HTMLDialogElement>) => {
+    const dialog = event.currentTarget;
+    if (dialog.dataset.pressedOutside && onBackdrop(event)) dialog.close();
+    dialog.dataset.pressedOutside = '';
+  },
 };
 
 export const isCash = (voucher: CashVoucher) => voucher.paymentMethod !== BANK_TRANSFER;
@@ -154,7 +174,7 @@ export function Pager({ page, pageCount, onChange }: { page: number; pageCount: 
   );
 }
 
-export function CashFlowHeader({ title, subtitle }: { title: string; subtitle: string }) {
+export function CashFlowHeader({ title, subtitle, children }: { title: string; subtitle: string; children?: React.ReactNode }) {
   return (
     <header className="page-header">
       <div>
@@ -162,6 +182,7 @@ export function CashFlowHeader({ title, subtitle }: { title: string; subtitle: s
         <h1>{title}</h1>
         <p className="users-subtitle">{subtitle}</p>
       </div>
+      {children}
     </header>
   );
 }

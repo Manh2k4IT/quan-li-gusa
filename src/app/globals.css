@@ -8983,6 +8983,56 @@ body {
   .cf-count { margin-left: 0; }
 }
 
+/* Phân quyền: people on the left, their accounts on the right */
+.cf-perm-open {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 16px;
+  border: 1px solid var(--primary);
+  border-radius: 6px;
+  color: var(--primary);
+  background: rgba(22, 119, 214, 0.08);
+  font-weight: 600;
+  cursor: pointer;
+}
+.cf-perm-open:hover { background: rgba(22, 119, 214, 0.16); }
+.cf-perm-open svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+.cf-dialog.cf-perm { --tone: var(--primary); width: min(900px, calc(100vw - 2rem)); }
+.cf-perm small { display: block; color: var(--muted); font-size: 0.76rem; font-weight: 400; }
+.cf-perm-body { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 18px; height: min(520px, calc(100vh - 250px)); min-height: 260px; }
+.cf-perm-people { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-height: 0; }
+.cf-perm-people input { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 4px; color: var(--text); background: #ffffff; font-size: 0.86rem; }
+.cf-perm-list { display: grid; gap: 4px; align-content: start; overflow-y: auto; }
+.cf-perm-list button { padding: 9px 11px; border: 1px solid transparent; border-radius: 4px; color: var(--text); background: transparent; font-size: 0.88rem; text-align: left; cursor: pointer; }
+.cf-perm-list button:hover { background: rgba(148, 163, 184, 0.13); }
+.cf-perm-list button.is-active { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 10%, #ffffff); }
+.cf-perm-list b { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.cf-perm-list i { flex: none; color: #b45309; font-size: 0.7rem; font-style: normal; }
+.cf-perm-accounts { display: grid; gap: 14px; align-content: start; min-height: 0; padding-left: 18px; border-left: 1px solid var(--line); overflow-y: auto; }
+.cf-perm-who { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.cf-perm-who button,
+.cf-perm-all { flex: none; padding: 4px 8px; border: 0; color: var(--tone); background: transparent; font-size: 0.78rem; font-weight: 600; cursor: pointer; }
+.cf-perm-who button:hover,
+.cf-perm-all:hover { text-decoration: underline; }
+.cf-perm-group { display: grid; gap: 2px; min-width: 0; }
+.cf-perm-group-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 4px; color: var(--muted); font-size: 0.78rem; font-weight: 600; }
+.cf-perm-account { display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 4px; font-size: 0.86rem; cursor: pointer; }
+.cf-perm-account:hover { background: rgba(148, 163, 184, 0.1); }
+.cf-perm-account:has(input:checked) { background: color-mix(in srgb, var(--tone) 8%, transparent); }
+.cf-perm-account input { flex: none; width: 17px; height: 17px; accent-color: var(--tone); }
+.cf-perm-account .cf-code { flex: none; min-width: 72px; text-align: center; }
+.cf-perm-account b { font-weight: 600; }
+.cf-perm-saved { margin: 0; padding: 10px 12px; border-radius: 4px; color: #047857; background: rgba(5, 150, 105, 0.1); font-size: 0.85rem; }
+
+@media (max-width: 640px) {
+  .cf-perm-body { grid-template-columns: 1fr; height: auto; }
+  .cf-perm-list { max-height: 190px; }
+  .cf-perm-accounts { padding-left: 0; border-left: 0; overflow: visible; }
+}
+
 /* ===== Accounting-style theme ===== */
 /* Dark sidebar with a green marker on the active item, white top bar, flat white cards. */
 body { background: var(--bg); }
